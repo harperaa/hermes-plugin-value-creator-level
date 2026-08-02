@@ -59,10 +59,21 @@
       // aside button with aria-haspopup="listbox" (upstream
       // LanguageSwitcher.tsx). Its grandparent row also holds the theme
       // picker — the footer selector row we join.
-      var anchorBtn = document.querySelector('aside button[aria-haspopup="listbox"]');
+      // Both the theme and language switchers are listbox buttons; the
+      // language one renders last — anchor there so FX sits to its right.
+      var listboxBtns = document.querySelectorAll('aside button[aria-haspopup="listbox"]');
+      var anchorBtn = listboxBtns[listboxBtns.length - 1];
       if (!anchorBtn) return;
-      var row = anchorBtn.parentElement && anchorBtn.parentElement.parentElement;
-      if (!row) return;
+      // Climb the switcher's single-child wrappers to the element that is a
+      // direct child of the footer selector row, then insert right after it
+      // — same row, immediately to the right of the language button.
+      var wrap = anchorBtn;
+      while (wrap.parentElement && wrap.parentElement.children.length === 1 &&
+             wrap.parentElement.tagName !== "ASIDE") {
+        wrap = wrap.parentElement;
+      }
+      var row = wrap.parentElement;
+      if (!row || row.tagName === "ASIDE") return;
       var b = document.createElement("button");
       b.id = "vcl-fx-toggle";
       b.type = "button";
@@ -72,7 +83,7 @@
         "font-family:inherit;font-size:11px;letter-spacing:0.08em;" +
         "font-weight:600;cursor:pointer;background:transparent;border:1px solid " +
         "color-mix(in srgb, currentColor 25%, transparent);border-radius:6px;" +
-        "padding:1px 7px;color:inherit;line-height:1.6;";
+        "padding:1px 7px;color:inherit;line-height:1.6;order:99;";
       function paint() {
         b.style.opacity = vclEffectsOff() ? "0.35" : "1";
         b.style.textDecoration = vclEffectsOff() ? "line-through" : "none";
@@ -85,7 +96,7 @@
         window.dispatchEvent(new CustomEvent("vcl-effects-change"));
       };
       paint();
-      row.appendChild(b);
+      row.appendChild(b);   // last in the selector row — right of the language button
     } catch (e) { /* footer styling nicety only */ }
   }
   ensureFxToggle();
