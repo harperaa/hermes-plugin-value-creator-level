@@ -31,7 +31,7 @@
   width: 100vw;
   height: 100vh;
   pointer-events: none;
-  opacity: 0.8;
+  opacity: 0.95;
   z-index: 0;
 }
 
@@ -65,7 +65,8 @@
   font-weight: 900;
   letter-spacing: -0.02em;
   margin: 0 0 6px;
-  background: linear-gradient(92deg, var(--color-foreground, #fff) 30%,
+  color: inherit;
+  background: linear-gradient(92deg, currentColor 30%,
     var(--color-primary, #5b8cff));
   -webkit-background-clip: text;
   background-clip: text;
@@ -150,7 +151,7 @@
   padding: 10px 13px;
   font-size: 13px;
   line-height: 1.5;
-  color: var(--color-foreground, #ddd);
+  color: inherit;
 }
 .vcl-advice-label {
   font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
@@ -244,8 +245,8 @@
 /* ---- inputs / buttons ---- */
 .vcl-textarea {
   flex: 1; width: 100%;
-  background: color-mix(in srgb, var(--color-card, #16162a) 88%, var(--color-foreground, #888) 4%);
-  color: var(--color-foreground, #eee);
+  background: color-mix(in srgb, var(--color-card, #16162a) 88%, currentColor 4%);
+  color: inherit;
   border: 1px solid var(--color-border, #333);
   border-radius: 10px;
   padding: 10px 12px;
@@ -257,7 +258,7 @@
 .vcl-btn {
   border: 1px solid var(--color-border, #333);
   background: var(--color-card, #191926);
-  color: var(--color-foreground, #eee);
+  color: inherit;
   border-radius: 10px;
   padding: 9px 16px;
   font-size: 13.5px; font-weight: 700;
@@ -372,7 +373,7 @@
   border-top: 1px solid color-mix(in srgb, var(--color-border, #333) 45%, transparent);
   color: var(--color-muted-foreground, #9aa0b4);
 }
-.vcl-history-lvl { font-weight: 800; color: var(--color-foreground, #eee); flex-shrink: 0; }
+.vcl-history-lvl { font-weight: 800; flex-shrink: 0; }
 
 /* ---- confetti ---- */
 .vcl-confetti-layer { position: fixed; inset: 0; pointer-events: none; z-index: 60; }

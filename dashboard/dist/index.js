@@ -58,15 +58,9 @@
   // when the theme changes, so every theme gets its own shades.
   // -------------------------------------------------------------------------
   var _themeProbeCanvas = null;
-  function resolveThemeRgb(varName, fallback) {
-    var probe = document.createElement("span");
-    probe.style.color = "var(" + varName + ", " + fallback + ")";
-    probe.style.display = "none";
-    document.body.appendChild(probe);
-    var col = getComputedStyle(probe).color;
-    probe.remove();
-    // Themes emit modern color syntax (color-mix, color(srgb …)) — let the
-    // canvas parse it: paint 1px and read it back.
+  // Themes emit modern color syntax (color-mix, color(srgb …)) — let the
+  // canvas parse any CSS color: paint 1px and read it back.
+  function parseCssColor(col, fallback) {
     if (!_themeProbeCanvas) {
       _themeProbeCanvas = document.createElement("canvas");
       _themeProbeCanvas.width = _themeProbeCanvas.height = 1;
@@ -78,6 +72,15 @@
     x.fillRect(0, 0, 1, 1);
     var d = x.getImageData(0, 0, 1, 1).data;
     return { r: d[0], g: d[1], b: d[2] };
+  }
+  function resolveThemeRgb(varName, fallback) {
+    var probe = document.createElement("span");
+    probe.style.color = "var(" + varName + ", " + fallback + ")";
+    probe.style.display = "none";
+    document.body.appendChild(probe);
+    var col = getComputedStyle(probe).color;
+    probe.remove();
+    return parseCssColor(col, fallback);
   }
 
   function Starfield() {
@@ -100,7 +103,7 @@
 
       function refreshPalette() {
         theme = resolveThemeRgb("--color-primary", "#14b8a6");
-        fore = resolveThemeRgb("--color-foreground", "#e6e6f0");
+        fore = parseCssColor(getComputedStyle(document.body).color, "#e6e6f0");
         // hermes defines no --color-background; the card tone tracks the
         // theme's lightness, so use its luminance to pick dust polarity.
         var card = resolveThemeRgb("--color-card", "#16162a");
@@ -147,8 +150,8 @@
         var ly = (0.42 + 0.30 * Math.sin(t * 0.000029 + 1.7)) * hgt;
         var lr = Math.max(w, hgt) * 0.42;
         var glow = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr);
-        glow.addColorStop(0, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.16)");
-        glow.addColorStop(0.55, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.06)");
+        glow.addColorStop(0, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.34)");
+        glow.addColorStop(0.55, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.13)");
         glow.addColorStop(1, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0)");
         ctx.fillStyle = glow;
         ctx.fillRect(0, 0, w, hgt);
@@ -158,7 +161,7 @@
         var l2y = (0.55 + 0.28 * Math.cos(t * 0.000047)) * hgt;
         var g2 = ctx.createRadialGradient(l2x, l2y, 0, l2x, l2y, lr * 0.7);
         g2.addColorStop(0, "rgba(" + fore.r + "," + fore.g + "," + fore.b + "," +
-        (lightTheme ? 0.05 : 0.07) + ")");
+        (lightTheme ? 0.09 : 0.13) + ")");
         g2.addColorStop(1, "rgba(" + fore.r + "," + fore.g + "," + fore.b + ",0)");
         ctx.fillStyle = g2;
         ctx.fillRect(0, 0, w, hgt);
