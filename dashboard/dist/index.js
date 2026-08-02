@@ -41,6 +41,59 @@
 
   var MUTED = "var(--color-muted-foreground, #9aa0b4)";
 
+  // -------------------------------------------------------------------------
+  // EFFECTS toggle — a small FX button injected next to the sidebar's
+  // theme/language selectors. Toggles the Your Level background effects
+  // (starfield + wandering light). Preference persists per browser; the
+  // sidebar is host React UI, so an observer re-injects after re-renders.
+  // -------------------------------------------------------------------------
+  function vclEffectsOff() {
+    try { return localStorage.getItem("vcl-effects-off") === "1"; }
+    catch (e) { return false; }
+  }
+
+  function ensureFxToggle() {
+    try {
+      if (document.getElementById("vcl-fx-toggle")) return;
+      // Locale-independent anchor: the sidebar language switcher is the
+      // aside button with aria-haspopup="listbox" (upstream
+      // LanguageSwitcher.tsx). Its grandparent row also holds the theme
+      // picker — the footer selector row we join.
+      var anchorBtn = document.querySelector('aside button[aria-haspopup="listbox"]');
+      if (!anchorBtn) return;
+      var row = anchorBtn.parentElement && anchorBtn.parentElement.parentElement;
+      if (!row) return;
+      var b = document.createElement("button");
+      b.id = "vcl-fx-toggle";
+      b.type = "button";
+      b.textContent = "FX";
+      b.title = "Toggle the Your Level background effects (starfield + light)";
+      b.style.cssText =
+        "font-family:inherit;font-size:11px;letter-spacing:0.08em;" +
+        "font-weight:600;cursor:pointer;background:transparent;border:1px solid " +
+        "color-mix(in srgb, currentColor 25%, transparent);border-radius:6px;" +
+        "padding:1px 7px;color:inherit;line-height:1.6;";
+      function paint() {
+        b.style.opacity = vclEffectsOff() ? "0.35" : "1";
+        b.style.textDecoration = vclEffectsOff() ? "line-through" : "none";
+      }
+      b.onclick = function () {
+        try {
+          localStorage.setItem("vcl-effects-off", vclEffectsOff() ? "0" : "1");
+        } catch (e) {}
+        paint();
+        window.dispatchEvent(new CustomEvent("vcl-effects-change"));
+      };
+      paint();
+      row.appendChild(b);
+    } catch (e) { /* footer styling nicety only */ }
+  }
+  ensureFxToggle();
+  try {
+    new MutationObserver(function () { ensureFxToggle(); })
+      .observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+
   var LEVEL_COLORS = {
     1: ["#ff6b35", "#ffd166"],   // spark — ember
     2: ["#4ecdc4", "#a8e6cf"],   // listener — teal
@@ -140,6 +193,11 @@
       function frame(t) {
         if (!running) return;
         var w = canvas.width, hgt = canvas.height;
+        if (effectsOff) {                          // FX toggle: idle cheaply
+          ctx.clearRect(0, 0, w, hgt);
+          raf = requestAnimationFrame(frame);
+          return;
+        }
         eased.x += (pointer.x - eased.x) * 0.03;   // lazy parallax follow
         eased.y += (pointer.y - eased.y) * 0.03;
         ctx.clearRect(0, 0, w, hgt);
@@ -193,6 +251,13 @@
         pointer.x = (e.clientX / window.innerWidth - 0.5) * 2;
         pointer.y = (e.clientY / window.innerHeight - 0.5) * 2;
       }
+      var effectsOff = vclEffectsOff();
+      function onFx() {
+        effectsOff = vclEffectsOff();
+        canvas.style.display = effectsOff ? "none" : "";
+      }
+      onFx();
+      window.addEventListener("vcl-effects-change", onFx);
       refreshPalette();
       resize();
       window.addEventListener("resize", resize);
@@ -203,6 +268,7 @@
         cancelAnimationFrame(raf);
         clearInterval(poll);
         mo.disconnect();
+        window.removeEventListener("vcl-effects-change", onFx);
         window.removeEventListener("resize", resize);
         window.removeEventListener("mousemove", onMove);
       };
