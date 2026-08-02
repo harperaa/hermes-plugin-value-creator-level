@@ -1,0 +1,524 @@
+/**
+ * Value Creator Level — Hermes Dashboard Plugin
+ *
+ * A gamified assessment of the "Levels of AI Building" ladder (1-5). The
+ * in-page Examiner (host-owned LLM via the plugin backend) grills the
+ * builder, challenges assumptions — hardest at levels 4-5 — then assigns a
+ * level, awards a 3D badge, and prescribes a 10-item verified checklist to
+ * reach the next level. Checking an item triggers another grilling before
+ * it counts. Completing all 10 unlocks the level-up exam.
+ *
+ * Plain IIFE, no build step. window.__HERMES_PLUGIN_SDK__ for React; canvas
+ * starfield + CSS 3D transforms for the visuals (no external libs).
+ */
+(function () {
+  "use strict";
+
+  var SDK = window.__HERMES_PLUGIN_SDK__;
+  if (!SDK || !window.__HERMES_PLUGINS__) return;
+
+  var React = SDK.React;
+  var h = React.createElement;
+  var hooks = SDK.hooks;
+  var useState = hooks.useState;
+  var useEffect = hooks.useEffect;
+  var useCallback = hooks.useCallback;
+  var useRef = hooks.useRef;
+
+  var API = "/api/plugins/value-creator-level";
+
+  function api(path, options) {
+    return SDK.fetchJSON(API + path, options);
+  }
+
+  function postJSON(path, body) {
+    return api(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+  }
+
+  var MUTED = "var(--color-muted-foreground, #9aa0b4)";
+
+  var LEVEL_COLORS = {
+    1: ["#ff6b35", "#ffd166"],   // spark — ember
+    2: ["#4ecdc4", "#a8e6cf"],   // listener — teal
+    3: ["#5b8cff", "#9d6bff"],   // amplifier — signal blue/violet
+    4: ["#b56bff", "#ff6bd6"],   // thesis — diamond magenta
+    5: ["#ffd700", "#fff3b0"],   // oracle — gold
+  };
+
+  // -------------------------------------------------------------------------
+  // 3D starfield background — perspective-projected particles flying past,
+  // with a slow parallax drift toward the pointer.
+  // -------------------------------------------------------------------------
+  function Starfield() {
+    var ref = useRef(null);
+    useEffect(function () {
+      var canvas = ref.current;
+      if (!canvas) return;
+      var ctx = canvas.getContext("2d");
+      var stars = [];
+      var N = 220;
+      var pointer = { x: 0, y: 0 };
+      var raf = 0;
+      var running = true;
+
+      function resize() {
+        canvas.width = canvas.offsetWidth * (window.devicePixelRatio || 1);
+        canvas.height = canvas.offsetHeight * (window.devicePixelRatio || 1);
+      }
+      function spawn(s) {
+        s.x = (Math.random() - 0.5) * 2;
+        s.y = (Math.random() - 0.5) * 2;
+        s.z = Math.random() * 0.9 + 0.1;
+        s.hue = 220 + Math.random() * 80;
+        return s;
+      }
+      for (var i = 0; i < N; i++) stars.push(spawn({}));
+
+      function frame() {
+        if (!running) return;
+        var w = canvas.width, hgt = canvas.height;
+        ctx.clearRect(0, 0, w, hgt);
+        var cx = w / 2 + pointer.x * w * 0.03;
+        var cy = hgt / 2 + pointer.y * hgt * 0.03;
+        for (var i = 0; i < N; i++) {
+          var s = stars[i];
+          s.z -= 0.0018;                      // fly toward the viewer
+          if (s.z <= 0.05) spawn(s);
+          var k = 0.5 / s.z;
+          var px = cx + s.x * k * w * 0.5;
+          var py = cy + s.y * k * hgt * 0.5;
+          if (px < 0 || px > w || py < 0 || py > hgt) { spawn(s); continue; }
+          var r = Math.max(0.4, (1 - s.z) * 2.4) * (window.devicePixelRatio || 1);
+          var a = Math.min(1, (1 - s.z) * 1.4);
+          ctx.beginPath();
+          ctx.fillStyle = "hsla(" + s.hue + ", 80%, 75%, " + (a * 0.85) + ")";
+          ctx.arc(px, py, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        raf = requestAnimationFrame(frame);
+      }
+      function onMove(e) {
+        var rect = canvas.getBoundingClientRect();
+        pointer.x = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+        pointer.y = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+      }
+      resize();
+      window.addEventListener("resize", resize);
+      window.addEventListener("mousemove", onMove);
+      raf = requestAnimationFrame(frame);
+      return function () {
+        running = false;
+        cancelAnimationFrame(raf);
+        window.removeEventListener("resize", resize);
+        window.removeEventListener("mousemove", onMove);
+      };
+    }, []);
+    return h("canvas", { ref: ref, className: "vcl-starfield" });
+  }
+
+  // -------------------------------------------------------------------------
+  // Confetti burst (level-up celebration)
+  // -------------------------------------------------------------------------
+  function burstConfetti(container) {
+    if (!container) return;
+    var colors = ["#ffd700", "#ff6b35", "#4ecdc4", "#5b8cff", "#b56bff", "#ff6bd6"];
+    for (var i = 0; i < 80; i++) {
+      var p = document.createElement("div");
+      p.className = "vcl-confetti";
+      p.style.background = colors[i % colors.length];
+      p.style.left = 50 + (Math.random() - 0.5) * 30 + "%";
+      p.style.setProperty("--dx", (Math.random() - 0.5) * 90 + "vw");
+      p.style.setProperty("--dy", -(20 + Math.random() * 60) + "vh");
+      p.style.setProperty("--rot", Math.random() * 1080 + "deg");
+      p.style.animationDelay = Math.random() * 0.3 + "s";
+      container.appendChild(p);
+      (function (el) {
+        setTimeout(function () { el.remove(); }, 3800);
+      })(p);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 3D badge medallion — CSS perspective tilt following the pointer.
+  // -------------------------------------------------------------------------
+  function Badge(props) {
+    var lv = props.levelInfo;      // {level, name, emoji, tagline}
+    var earned = props.earned;
+    var size = props.size || 130;
+    var ref = useRef(null);
+    var colors = LEVEL_COLORS[lv.level] || ["#888", "#bbb"];
+
+    function onMove(e) {
+      var el = ref.current;
+      if (!el || !earned) return;
+      var r = el.getBoundingClientRect();
+      var x = (e.clientX - r.left) / r.width - 0.5;
+      var y = (e.clientY - r.top) / r.height - 0.5;
+      el.style.transform =
+        "perspective(600px) rotateY(" + x * 34 + "deg) rotateX(" + (-y * 34) + "deg) scale(1.06)";
+    }
+    function onLeave() {
+      var el = ref.current;
+      if (el) el.style.transform = "";
+    }
+
+    return h("div", {
+      className: "vcl-badge-wrap" + (props.hero ? " vcl-badge-hero" : ""),
+      title: earned ? (lv.name + " — " + lv.tagline) : ("Locked — reach level " + lv.level),
+    },
+      h("div", {
+        ref: ref,
+        className: "vcl-badge" + (earned ? " vcl-badge-earned" : " vcl-badge-locked"),
+        style: {
+          width: size + "px", height: size + "px",
+          "--c1": colors[0], "--c2": colors[1],
+        },
+        onMouseMove: onMove,
+        onMouseLeave: onLeave,
+      },
+        h("div", { className: "vcl-badge-ring" }),
+        h("div", { className: "vcl-badge-face" },
+          h("div", { className: "vcl-badge-emoji", style: { fontSize: size * 0.34 + "px" } },
+            earned ? lv.emoji : "🔒"),
+          h("div", { className: "vcl-badge-lvl" }, "LVL " + lv.level)),
+        earned ? h("div", { className: "vcl-badge-shine" }) : null),
+      h("div", { className: "vcl-badge-name" + (earned ? "" : " vcl-dim") }, lv.name));
+  }
+
+  // -------------------------------------------------------------------------
+  // Examiner chat panel (placement + level-up exams)
+  // -------------------------------------------------------------------------
+  function ExaminerPanel(props) {
+    var assessment = props.assessment;   // {mode, messages:[{role,text}]}
+    var busy = props.busy;
+    var draftSt = useState("");
+    var draft = draftSt[0], setDraft = draftSt[1];
+    var endRef = useRef(null);
+
+    useEffect(function () {
+      if (endRef.current) endRef.current.scrollIntoView({ behavior: "smooth" });
+    }, [assessment && assessment.messages.length, busy]);
+
+    function send() {
+      var t = draft.trim();
+      if (!t || busy) return;
+      setDraft("");
+      props.onAnswer(t);
+    }
+
+    var nAnswers = assessment
+      ? assessment.messages.filter(function (m) { return m.role === "builder"; }).length
+      : 0;
+
+    return h("div", { className: "vcl-card vcl-exam" },
+      h("div", { className: "vcl-exam-head" },
+        h("span", { className: "vcl-exam-title" },
+          assessment && assessment.mode === "levelup"
+            ? "⚔️ Level-Up Exam — Level " + assessment.targetLevel
+            : "🎓 The Examiner"),
+        h("span", { className: "vcl-exam-progress" },
+          nAnswers > 0 ? "Round " + nAnswers : "")),
+      h("div", { className: "vcl-exam-log" },
+        assessment.messages.map(function (m, i) {
+          return h("div", {
+            key: i,
+            className: "vcl-msg " + (m.role === "examiner" ? "vcl-msg-exam" : "vcl-msg-user"),
+          }, m.text);
+        }),
+        busy ? h("div", { className: "vcl-msg vcl-msg-exam vcl-thinking" },
+          h("span", null, "●"), h("span", null, "●"), h("span", null, "●")) : null,
+        h("div", { ref: endRef })),
+      h("div", { className: "vcl-exam-input" },
+        h("textarea", {
+          className: "vcl-textarea",
+          placeholder: "Answer honestly — the Examiner smells bluff…",
+          value: draft,
+          rows: 3,
+          disabled: busy,
+          onChange: function (e) { setDraft(e.target.value); },
+          onKeyDown: function (e) {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
+          },
+        }),
+        h("button", { className: "vcl-btn vcl-btn-primary", onClick: send, disabled: busy || !draft.trim() },
+          busy ? "…" : "Answer")));
+  }
+
+  // -------------------------------------------------------------------------
+  // Checklist with attempt → challenge → defend flow
+  // -------------------------------------------------------------------------
+  function ChecklistItem(props) {
+    var item = props.item;
+    var busy = props.busy === item.id;
+    var openSt = useState(false);
+    var open = openSt[0], setOpen = openSt[1];
+    var evSt = useState("");
+    var ev = evSt[0], setEv = evSt[1];
+    var ansSt = useState("");
+    var ans = ansSt[0], setAns = ansSt[1];
+
+    var done = item.status === "done";
+    var challenged = item.status === "challenged";
+
+    return h("div", { className: "vcl-check-item" + (done ? " vcl-check-done" : "") },
+      h("div", { className: "vcl-check-row", onClick: function () { if (!done) setOpen(!open); } },
+        h("span", { className: "vcl-checkbox" + (done ? " vcl-checkbox-on" : "") },
+          done ? "✓" : ""),
+        h("div", { className: "vcl-check-text" },
+          h("div", null, item.text),
+          h("div", { className: "vcl-check-proof" }, "Proof: " + item.proof),
+          item.attempts > 1 && !done
+            ? h("div", { className: "vcl-check-attempts" }, "Attempts: " + item.attempts)
+            : null),
+        done ? null : h("span", { className: "vcl-check-caret" }, open ? "▾" : "▸")),
+      !done && open ? h("div", { className: "vcl-check-body" },
+        challenged
+          ? h("div", null,
+              h("div", { className: "vcl-challenge" }, "🎓 " + item.challenge),
+              h("textarea", {
+                className: "vcl-textarea",
+                rows: 2,
+                placeholder: "Defend it — specifics only…",
+                value: ans,
+                disabled: busy,
+                onChange: function (e) { setAns(e.target.value); },
+              }),
+              h("button", {
+                className: "vcl-btn vcl-btn-primary",
+                disabled: busy || !ans.trim(),
+                onClick: function () { props.onDefend(item.id, ans.trim()); setAns(""); },
+              }, busy ? "Judging…" : "Submit defense"))
+          : h("div", null,
+              h("textarea", {
+                className: "vcl-textarea",
+                rows: 2,
+                placeholder: "What did you actually do? Evidence, not intentions…",
+                value: ev,
+                disabled: busy,
+                onChange: function (e) { setEv(e.target.value); },
+              }),
+              h("button", {
+                className: "vcl-btn",
+                disabled: busy || !ev.trim(),
+                onClick: function () { props.onAttempt(item.id, ev.trim()); },
+              }, busy ? "Summoning Examiner…" : "I did this ✋"))) : null,
+      props.lastVerdict && props.lastVerdict.itemId === item.id
+        ? h("div", {
+            className: "vcl-item-verdict " +
+              (props.lastVerdict.passed ? "vcl-verdict-pass" : "vcl-verdict-fail"),
+          }, (props.lastVerdict.passed ? "✅ " : "❌ ") + props.lastVerdict.rationale)
+        : null);
+  }
+
+  // -------------------------------------------------------------------------
+  // Level ladder
+  // -------------------------------------------------------------------------
+  function Ladder(props) {
+    return h("div", { className: "vcl-ladder" },
+      props.levels.map(function (lv) {
+        return h(Badge, {
+          key: lv.level,
+          levelInfo: lv,
+          earned: props.level >= lv.level,
+          size: 92,
+        });
+      }));
+  }
+
+  // -------------------------------------------------------------------------
+  // Page
+  // -------------------------------------------------------------------------
+  function LevelPage() {
+    var stateSt = useState(null);
+    var st = stateSt[0], setSt = stateSt[1];
+    var errSt = useState(null);
+    var error = errSt[0], setError = errSt[1];
+    var busySt = useState(false);
+    var busy = busySt[0], setBusy = busySt[1];
+    var itemBusySt = useState(null);
+    var itemBusy = itemBusySt[0], setItemBusy = itemBusySt[1];
+    var verdictSt = useState(null);          // last level verdict (banner)
+    var verdict = verdictSt[0], setVerdict = verdictSt[1];
+    var itemVerdictSt = useState(null);      // last checklist item verdict
+    var itemVerdict = itemVerdictSt[0], setItemVerdict = itemVerdictSt[1];
+    var confettiRef = useRef(null);
+
+    var refresh = useCallback(function () {
+      return api("/state")
+        .then(function (d) { setSt(d); setError(null); })
+        .catch(function (e) { setError(String((e && e.message) || e)); });
+    }, []);
+    useEffect(function () { refresh(); }, [refresh]);
+
+    function startAssessment(mode) {
+      setBusy(true); setVerdict(null);
+      postJSON("/assess/start", { mode: mode })
+        .then(function () { return refresh(); })
+        .catch(function (e) { setError(String((e && e.message) || e)); })
+        .then(function () { setBusy(false); });
+    }
+
+    function answer(text) {
+      setBusy(true);
+      postJSON("/assess/answer", { text: text })
+        .then(function (r) {
+          if (r && r.action === "verdict") {
+            setVerdict(r.verdict);
+            burstConfetti(confettiRef.current);
+          }
+          return refresh();
+        })
+        .catch(function (e) { setError(String((e && e.message) || e)); })
+        .then(function () { setBusy(false); });
+    }
+
+    function attempt(itemId, evidence) {
+      setItemBusy(itemId); setItemVerdict(null);
+      postJSON("/checklist/attempt", { itemId: itemId, evidence: evidence })
+        .then(function () { return refresh(); })
+        .catch(function (e) { setError(String((e && e.message) || e)); })
+        .then(function () { setItemBusy(null); });
+    }
+
+    function defend(itemId, answerText) {
+      setItemBusy(itemId);
+      postJSON("/checklist/defend", { itemId: itemId, answer: answerText })
+        .then(function (r) {
+          if (r) {
+            setItemVerdict({ itemId: itemId, passed: r.passed, rationale: r.rationale });
+            if (r.passed) burstConfetti(confettiRef.current);
+          }
+          return refresh();
+        })
+        .catch(function (e) { setError(String((e && e.message) || e)); })
+        .then(function () { setItemBusy(null); });
+    }
+
+    if (!st) {
+      return h("div", { className: "vcl-page" }, h(Starfield, null),
+        h("div", { className: "vcl-loading" }, error ? "Error: " + error : "Loading…"));
+    }
+
+    var current = st.level > 0 ? st.levels[st.level - 1] : null;
+    var next = st.level < 5 ? st.levels[st.level] : null;
+    var assessing = !!st.assessment;
+    var doneCount = st.checklist
+      ? st.checklist.items.filter(function (i) { return i.status === "done"; }).length
+      : 0;
+
+    return h("div", { className: "vcl-page" },
+      h(Starfield, null),
+      h("div", { ref: confettiRef, className: "vcl-confetti-layer" }),
+      h("div", { className: "vcl-content" },
+
+        // ---- hero ----
+        h("div", { className: "vcl-hero" },
+          current
+            ? h(Badge, { levelInfo: current, earned: true, size: 150, hero: true })
+            : h("div", { className: "vcl-hero-unranked" },
+                h("div", { className: "vcl-hero-q" }, "?"),
+                h("div", { className: "vcl-badge-name" }, "Unranked")),
+          h("div", { className: "vcl-hero-copy" },
+            h("h1", { className: "vcl-title" }, "Value Creator Level"),
+            h("div", { className: "vcl-sub" },
+              current
+                ? "Level " + st.level + " — " + current.name + ". " + current.tagline + "."
+                : "Five levels of AI building. Where do you actually stand? " +
+                  "The Examiner will find out — and bluffing doesn't work."),
+            !assessing && st.level === 0
+              ? h("button", {
+                  className: "vcl-btn vcl-btn-primary vcl-btn-big",
+                  disabled: busy,
+                  onClick: function () { startAssessment("initial"); },
+                }, busy ? "Summoning the Examiner…" : "⚡ Take the Assessment")
+              : null,
+            !assessing && st.level > 0 && st.level < 5 && st.checklistComplete
+              ? h("button", {
+                  className: "vcl-btn vcl-btn-gold vcl-btn-big",
+                  disabled: busy,
+                  onClick: function () { startAssessment("levelup"); },
+                }, busy ? "…" : "⚔️ Face the Level-" + (st.level + 1) + " Exam")
+              : null,
+            !assessing && st.level > 0 && !st.checklistComplete && st.level < 5
+              ? h("div", { className: "vcl-hint" },
+                  "Complete and defend all 10 prescription items below to unlock the level-" +
+                  (st.level + 1) + " exam.")
+              : null,
+            st.level === 5
+              ? h("div", { className: "vcl-hint vcl-maxed" },
+                  "🔮 Maximum level. You see the future — now go build it.")
+              : null)),
+
+        // ---- verdict banner ----
+        verdict ? h("div", { className: "vcl-card vcl-verdict-banner" },
+          h("div", { className: "vcl-verdict-title" },
+            "Verdict: Level " + verdict.level + " — " +
+            st.levels[verdict.level - 1].name + " " + st.levels[verdict.level - 1].emoji),
+          h("div", { className: "vcl-verdict-body" }, verdict.rationale),
+          verdict.strengths && verdict.strengths.length
+            ? h("div", { className: "vcl-verdict-list" },
+                h("b", null, "What carried you: "), verdict.strengths.join(" · "))
+            : null,
+          verdict.gaps && verdict.gaps.length
+            ? h("div", { className: "vcl-verdict-list" },
+                h("b", null, "What held you back: "), verdict.gaps.join(" · "))
+            : null) : null,
+
+        error ? h("div", { className: "vcl-error" }, error) : null,
+
+        // ---- active exam ----
+        assessing
+          ? h(ExaminerPanel, { assessment: st.assessment, busy: busy, onAnswer: answer })
+          : null,
+
+        // ---- ladder ----
+        h("div", { className: "vcl-card" },
+          h("div", { className: "vcl-section-title" }, "The Ladder"),
+          h(Ladder, { levels: st.levels, level: st.level }),
+          st.level > 0 && next
+            ? h("div", { className: "vcl-next-up" },
+                h("b", null, "Next up — Level " + next.level + " (" + next.name + "): "),
+                next.summary)
+            : null),
+
+        // ---- checklist ----
+        st.checklist && st.level > 0
+          ? h("div", { className: "vcl-card" },
+              h("div", { className: "vcl-section-title" },
+                "Prescription — road to Level " + st.checklist.targetLevel,
+                h("span", { className: "vcl-count" }, doneCount + " / " +
+                  st.checklist.items.length)),
+              h("div", { className: "vcl-progressbar" },
+                h("div", {
+                  className: "vcl-progressfill",
+                  style: { width: (doneCount / st.checklist.items.length * 100) + "%" },
+                })),
+              h("div", { className: "vcl-hint" },
+                "Claiming an item summons the Examiner. Only defended items count."),
+              st.checklist.items.map(function (item) {
+                return h(ChecklistItem, {
+                  key: item.id, item: item, busy: itemBusy,
+                  lastVerdict: itemVerdict,
+                  onAttempt: attempt, onDefend: defend,
+                });
+              }))
+          : null,
+
+        // ---- past verdicts ----
+        st.history && st.history.length
+          ? h("div", { className: "vcl-card" },
+              h("div", { className: "vcl-section-title" }, "Examiner's Record"),
+              st.history.slice().reverse().map(function (v, i) {
+                return h("div", { key: i, className: "vcl-history-row" },
+                  h("span", { className: "vcl-history-lvl" }, "L" + v.level),
+                  h("span", null, v.rationale));
+              }))
+          : null));
+  }
+
+  window.__HERMES_PLUGINS__.register("value-creator-level", LevelPage);
+})();

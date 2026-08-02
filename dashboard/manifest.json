@@ -1,0 +1,14 @@
+{
+  "name": "value-creator-level",
+  "label": "Your Level",
+  "description": "Value Creator Level — get assessed on the 5 levels of AI building, earn badges, and level up through verified checklists",
+  "icon": "Star",
+  "version": "1.0.0",
+  "tab": {
+    "path": "/level",
+    "position": "after:kanban"
+  },
+  "entry": "dist/index.js",
+  "css": "dist/style.css",
+  "api": "plugin_api.py"
+}

@@ -1,0 +1,12 @@
+name: value-creator-level
+version: 1.0.0
+description: >
+  Value Creator Level — a gamified assessment of your AI-builder level (1-5,
+  from the "levels of AI building" framework). An in-page examiner grills you,
+  challenges your assumptions (harder at higher levels), assigns your level and
+  badge, and prescribes a verified 10-item checklist to reach the next level.
+author: Allen Harper
+kind: standalone
+manifest_version: 1
+provides_tools:
+  - value_level_status

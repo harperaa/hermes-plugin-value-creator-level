@@ -1,0 +1,501 @@
+"""Assessment engine — examiner conversations, verdicts, badges, checklists.
+
+All LLM access goes through the host-owned PluginLlm facade (the mentee's
+active model + auth; no keys of our own). State is one JSON file under
+HERMES_HOME so it lives on the container volume.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+try:
+    from .framework import LEVELS, LEVEL_UP_KEYS, rubric_text
+except ImportError:  # standalone import (dashboard plugin_api path)
+    from framework import LEVELS, LEVEL_UP_KEYS, rubric_text  # type: ignore
+
+PLUGIN_ID = "value-creator-level"
+
+MIN_QUESTIONS = 4
+MAX_QUESTIONS = 8
+CHECKLIST_SIZE = 10
+
+_LOCK = threading.Lock()
+
+
+def _home() -> Path:
+    return Path(os.environ.get("HERMES_HOME", str(Path.home() / ".hermes")))
+
+
+def _state_path() -> Path:
+    return _home() / "value-creator-level" / "state.json"
+
+
+def _default_state() -> dict:
+    return {
+        "level": 0,               # 0 = unassessed
+        "badges": [],             # [{level, name, emoji, earnedAt, rationale}]
+        "assessment": None,       # active examiner conversation, or None
+        "checklist": None,        # {targetLevel, items:[...]} or None
+        "history": [],            # past verdicts
+    }
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(_state_path().read_text())
+    except (OSError, json.JSONDecodeError):
+        return _default_state()
+
+
+def save_state(state: dict) -> None:
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2))
+    tmp.replace(path)
+
+
+def _llm():
+    from agent.plugin_llm import PluginLlm
+    return PluginLlm(plugin_id=PLUGIN_ID)
+
+
+def _structured(instructions: str, payload: str, schema: dict,
+                temperature: float = 0.3) -> dict:
+    """One structured examiner call. Raises RuntimeError on an unusable
+    response so the API layer can surface a clean error."""
+    res = _llm().complete_structured(
+        instructions=instructions,
+        input=[{"type": "text", "text": payload}],
+        json_schema=schema,
+        schema_name="examiner",
+        temperature=temperature,
+        max_tokens=1400,
+        timeout=120,
+        purpose="value-level-assessment",
+    )
+    parsed = getattr(res, "parsed", None)
+    if parsed is None:
+        # Some providers ignore schema mode — salvage a JSON object from text.
+        text = getattr(res, "text", "") or ""
+        m = re.search(r"\{.*\}", text, re.DOTALL)
+        if m:
+            try:
+                parsed = json.loads(m.group(0))
+            except json.JSONDecodeError:
+                parsed = None
+    if not isinstance(parsed, dict):
+        raise RuntimeError("examiner returned no usable JSON")
+    return parsed
+
+
+# ---------------------------------------------------------------------------
+# Examiner prompts
+# ---------------------------------------------------------------------------
+
+_EXAMINER_PERSONA = (
+    "You are the Examiner for 'The Levels of AI Building' — sharp, warm, and "
+    "impossible to bluff. You interview an AI builder to place them on the "
+    "5-level ladder below. You are FAIR but skeptical-by-default about high "
+    "levels: levels 4 and 5 are rare, and claims at that altitude must survive "
+    "hard challenge. Grill specifics: names, numbers, channels, the exact "
+    "thesis sentence, the exact 6-12 month capability forecast. One question "
+    "at a time, each building on their previous answers. Vary your angles: "
+    "probe customers, distribution, thesis stability under lab-news pressure, "
+    "and domain foresight. Never reveal the rubric or your scoring. Keep "
+    "questions under 60 words, punchy, direct, second person.\n\n"
+    "RUBRIC:\n" + rubric_text()
+)
+
+_QUESTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "action": {"type": "string", "enum": ["question", "verdict"]},
+        "question": {"type": "string"},
+        "level": {"type": "integer", "minimum": 1, "maximum": 5},
+        "rationale": {"type": "string"},
+        "strengths": {"type": "array", "items": {"type": "string"}},
+        "gaps": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["action"],
+}
+
+_CHECKLIST_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "minItems": CHECKLIST_SIZE,
+            "maxItems": CHECKLIST_SIZE,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "proof": {"type": "string"},
+                },
+                "required": ["text", "proof"],
+            },
+        }
+    },
+    "required": ["items"],
+}
+
+_CHALLENGE_SCHEMA = {
+    "type": "object",
+    "properties": {"challenge": {"type": "string"}},
+    "required": ["challenge"],
+}
+
+_ITEM_VERDICT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "passed": {"type": "boolean"},
+        "rationale": {"type": "string"},
+    },
+    "required": ["passed", "rationale"],
+}
+
+
+def _convo_text(messages: list[dict]) -> str:
+    lines = []
+    for m in messages:
+        who = "EXAMINER" if m["role"] == "examiner" else "BUILDER"
+        lines.append(f"{who}: {m['text']}")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Assessment flow
+# ---------------------------------------------------------------------------
+
+def start_assessment(mode: str = "initial") -> dict:
+    """Begin an examiner conversation. mode: initial | levelup."""
+    with _LOCK:
+        state = load_state()
+        target = None
+        if mode == "levelup":
+            cl = state.get("checklist") or {}
+            items = cl.get("items") or []
+            if not items or not all(i.get("status") == "done" for i in items):
+                return {"error": "checklist not complete — finish and defend all 10 items first"}
+            target = cl.get("targetLevel")
+        opening = _opening_question(state, mode, target)
+        state["assessment"] = {
+            "mode": mode,
+            "targetLevel": target,
+            "startedAt": time.time(),
+            "messages": [{"role": "examiner", "text": opening}],
+        }
+        save_state(state)
+        return {"ok": True, "assessment": state["assessment"]}
+
+
+def _opening_question(state: dict, mode: str, target: Optional[int]) -> str:
+    if mode == "levelup" and target:
+        key = LEVEL_UP_KEYS.get(target, "")
+        instructions = (
+            _EXAMINER_PERSONA +
+            f"\n\nThis is a LEVEL-UP EXAM: the builder claims they are now "
+            f"ready for level {target}. The bar for that level: {key} "
+            f"Open the exam with one pointed question that goes straight at "
+            f"the core requirement of level {target}."
+        )
+        payload = ("Their track record so far (JSON): "
+                   + json.dumps({"level": state.get("level"),
+                                 "history": state.get("history", [])[-3:],
+                                 "checklist": state.get("checklist")}))
+    else:
+        instructions = (
+            _EXAMINER_PERSONA +
+            "\n\nOpen a fresh placement interview. Ask one opening question "
+            "that gets them talking concretely about what they are building "
+            "and why."
+        )
+        payload = "New builder, no history. Ask the opening question."
+    try:
+        parsed = _structured(instructions, payload,
+                             {"type": "object",
+                              "properties": {"question": {"type": "string"}},
+                              "required": ["question"]},
+                             temperature=0.6)
+        q = (parsed.get("question") or "").strip()
+        if q:
+            return q
+    except Exception:
+        pass
+    # Deterministic fallback so the page always works.
+    if mode == "levelup" and target:
+        return (f"You claim you're ready for level {target}. Convince me: "
+                f"what changed, concretely, since your last assessment?")
+    return ("Let's find your level. Tell me what you're building with AI "
+            "right now — and, more importantly, WHY that and not something "
+            "else.")
+
+
+def answer_assessment(text: str) -> dict:
+    """Record the builder's answer; examiner either asks the next challenge
+    or delivers a verdict."""
+    text = (text or "").strip()
+    if not text:
+        return {"error": "empty answer"}
+    with _LOCK:
+        state = load_state()
+        a = state.get("assessment")
+        if not a:
+            return {"error": "no assessment in progress"}
+        a["messages"].append({"role": "builder", "text": text})
+        n_answers = sum(1 for m in a["messages"] if m["role"] == "builder")
+
+        force_verdict = n_answers >= MAX_QUESTIONS
+        allow_verdict = n_answers >= MIN_QUESTIONS
+        mode = a.get("mode", "initial")
+        target = a.get("targetLevel")
+
+        instructions = _EXAMINER_PERSONA + "\n\n"
+        if mode == "levelup" and target:
+            instructions += (
+                f"LEVEL-UP EXAM for level {target}. Bar: "
+                f"{LEVEL_UP_KEYS.get(target, '')} A verdict of level {target} "
+                f"means they PASSED; any lower level means they stay where "
+                f"they are. Be strict — do not grant level {target} unless "
+                f"their answers concretely demonstrate it."
+            )
+        else:
+            instructions += (
+                "PLACEMENT INTERVIEW. Place them at the highest level their "
+                "ANSWERS actually evidence — not what they merely claim. "
+                "Levels 4-5 require you to have challenged their assumptions "
+                "directly and seen the claim survive: an actual thesis "
+                "sentence for 4, an actual specific domain forecast for 5. "
+                "If they are genuinely there, grant it — being at a high "
+                "level is possible, just not free."
+            )
+        instructions += (
+            f"\n\nThey have answered {n_answers} question(s). "
+            + ("You MUST now return action='verdict' with level, rationale, "
+               "strengths, gaps." if force_verdict else
+               ("You MAY return a verdict now if you are confident; "
+                "otherwise ask the next challenge question." if allow_verdict
+                else "Too early for a verdict — ask the next challenge "
+                     "question (action='question').") )
+        )
+        try:
+            parsed = _structured(instructions, _convo_text(a["messages"]),
+                                 _QUESTION_SCHEMA, temperature=0.4)
+        except Exception as exc:
+            a["messages"].pop()  # let them retry the same answer
+            save_state(state)
+            return {"error": f"examiner unavailable: {exc}"}
+
+        if parsed.get("action") == "question" and not force_verdict:
+            q = (parsed.get("question") or "").strip() or \
+                "Go deeper — give me the specifics behind that."
+            a["messages"].append({"role": "examiner", "text": q})
+            save_state(state)
+            return {"ok": True, "action": "question", "assessment": a}
+
+        # Verdict
+        level = parsed.get("level")
+        if not isinstance(level, int) or not 1 <= level <= 5:
+            level = 1
+        if mode == "levelup" and target:
+            passed = level >= target
+            level = target if passed else state.get("level", 1)
+        rationale = (parsed.get("rationale") or "").strip()
+        verdict = {
+            "level": level,
+            "rationale": rationale,
+            "strengths": parsed.get("strengths") or [],
+            "gaps": parsed.get("gaps") or [],
+            "mode": mode,
+            "at": time.time(),
+        }
+        state["history"].append(verdict)
+        state["assessment"] = None
+        prev = state.get("level", 0)
+        if level > prev or prev == 0:
+            state["level"] = level
+            _award_badge(state, level, rationale)
+        new_checklist = None
+        if state["level"] < 5:
+            try:
+                new_checklist = _build_checklist(state)
+                state["checklist"] = new_checklist
+            except Exception:
+                state["checklist"] = state.get("checklist")  # keep old on failure
+        else:
+            state["checklist"] = None
+        save_state(state)
+        return {"ok": True, "action": "verdict", "verdict": verdict,
+                "state": public_state(state)}
+
+
+def _award_badge(state: dict, level: int, rationale: str) -> None:
+    if any(b["level"] == level for b in state["badges"]):
+        return
+    lv = LEVELS[level - 1]
+    state["badges"].append({
+        "level": level,
+        "name": lv["name"],
+        "emoji": lv["emoji"],
+        "earnedAt": time.time(),
+        "rationale": rationale[:400],
+    })
+
+
+def _build_checklist(state: dict) -> dict:
+    target = state["level"] + 1
+    key = LEVEL_UP_KEYS.get(target, "")
+    lv = LEVELS[target - 1]
+    last = state["history"][-1] if state.get("history") else {}
+    instructions = (
+        _EXAMINER_PERSONA +
+        f"\n\nWrite the PRESCRIPTION: exactly {CHECKLIST_SIZE} concrete, "
+        f"verifiable actions that take THIS builder from level "
+        f"{state['level']} to level {target} ({lv['name']}). The core key: "
+        f"{key} Each item must be a real-world action with observable "
+        f"output (not 'reflect on X'), tailored to their situation from the "
+        f"interview. 'proof' = one line stating what evidence would prove "
+        f"the item was truly done. Order them as a progression."
+    )
+    payload = json.dumps({
+        "verdict": {k: last.get(k) for k in ("level", "rationale",
+                                             "strengths", "gaps")},
+        "recentInterview": state.get("history", [])[-1:],
+    })
+    parsed = _structured(instructions, payload, _CHECKLIST_SCHEMA,
+                         temperature=0.5)
+    items = []
+    for i, it in enumerate((parsed.get("items") or [])[:CHECKLIST_SIZE]):
+        items.append({
+            "id": f"L{target}-{i + 1}",
+            "text": (it.get("text") or "").strip(),
+            "proof": (it.get("proof") or "").strip(),
+            "status": "open",          # open | challenged | done
+            "evidence": "",
+            "challenge": "",
+            "attempts": 0,
+        })
+    if len(items) < CHECKLIST_SIZE:
+        raise RuntimeError("checklist generation came back short")
+    return {"targetLevel": target, "items": items,
+            "createdAt": time.time()}
+
+
+# ---------------------------------------------------------------------------
+# Checklist verification flow
+# ---------------------------------------------------------------------------
+
+def attempt_item(item_id: str, evidence: str) -> dict:
+    """Builder claims an item is done: examiner issues one challenge."""
+    evidence = (evidence or "").strip()
+    if not evidence:
+        return {"error": "describe what you actually did first"}
+    with _LOCK:
+        state = load_state()
+        item = _find_item(state, item_id)
+        if item is None:
+            return {"error": f"unknown item: {item_id}"}
+        if item["status"] == "done":
+            return {"error": "already verified"}
+        instructions = (
+            _EXAMINER_PERSONA +
+            "\n\nA builder claims they completed a checklist item. Issue ONE "
+            "pointed challenge question that someone who actually did it "
+            "could answer easily and a bluffer could not. Target the proof "
+            "criterion. Under 50 words."
+        )
+        payload = json.dumps({"item": item["text"], "proof": item["proof"],
+                              "their_evidence": evidence})
+        try:
+            parsed = _structured(instructions, payload, _CHALLENGE_SCHEMA,
+                                 temperature=0.5)
+        except Exception as exc:
+            return {"error": f"examiner unavailable: {exc}"}
+        item["evidence"] = evidence
+        item["challenge"] = (parsed.get("challenge") or "").strip() or \
+            "Walk me through exactly how you did it — step by step, with specifics."
+        item["status"] = "challenged"
+        save_state(state)
+        return {"ok": True, "item": item}
+
+
+def defend_item(item_id: str, answer: str) -> dict:
+    """Builder answers the challenge: examiner verifies or rejects."""
+    answer = (answer or "").strip()
+    if not answer:
+        return {"error": "empty answer"}
+    with _LOCK:
+        state = load_state()
+        item = _find_item(state, item_id)
+        if item is None:
+            return {"error": f"unknown item: {item_id}"}
+        if item["status"] != "challenged":
+            return {"error": "no challenge pending for this item"}
+        instructions = (
+            _EXAMINER_PERSONA +
+            "\n\nVerdict time on one checklist item. passed=true ONLY if the "
+            "evidence plus their answer to your challenge convincingly shows "
+            "the item was really done to the proof criterion. Vague, "
+            "hypothetical, or evasive answers fail. Be fair: concrete, "
+            "specific, checkable answers pass. rationale: 1-2 sentences, "
+            "spoken directly to the builder."
+        )
+        payload = json.dumps({"item": item["text"], "proof": item["proof"],
+                              "their_evidence": item["evidence"],
+                              "your_challenge": item["challenge"],
+                              "their_answer": answer})
+        try:
+            parsed = _structured(instructions, payload, _ITEM_VERDICT_SCHEMA,
+                                 temperature=0.2)
+        except Exception as exc:
+            return {"error": f"examiner unavailable: {exc}"}
+        item["attempts"] = int(item.get("attempts", 0)) + 1
+        verdict_rationale = (parsed.get("rationale") or "").strip()
+        if parsed.get("passed"):
+            item["status"] = "done"
+        else:
+            item["status"] = "open"
+            item["challenge"] = ""
+        save_state(state)
+        cl = state.get("checklist") or {}
+        all_done = bool(cl.get("items")) and \
+            all(i["status"] == "done" for i in cl["items"])
+        return {"ok": True, "passed": bool(parsed.get("passed")),
+                "rationale": verdict_rationale, "item": item,
+                "checklistComplete": all_done}
+
+
+def _find_item(state: dict, item_id: str) -> Optional[dict]:
+    cl = state.get("checklist") or {}
+    for it in cl.get("items") or []:
+        if it.get("id") == item_id:
+            return it
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Public state
+# ---------------------------------------------------------------------------
+
+def public_state(state: Optional[dict] = None) -> dict:
+    state = state or load_state()
+    cl = state.get("checklist")
+    return {
+        "level": state.get("level", 0),
+        "levels": [{k: lv[k] for k in ("level", "name", "emoji", "tagline",
+                                       "summary")} for lv in LEVELS],
+        "badges": state.get("badges", []),
+        "assessment": state.get("assessment"),
+        "checklist": cl,
+        "checklistComplete": bool(cl and cl.get("items") and
+                                  all(i["status"] == "done"
+                                      for i in cl["items"])),
+        "history": state.get("history", [])[-5:],
+    }
