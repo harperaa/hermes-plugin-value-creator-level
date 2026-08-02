@@ -51,10 +51,35 @@
 
   // -------------------------------------------------------------------------
   // Ambient starfield — a subtle full-viewport layer of slowly drifting,
-  // gently twinkling dust in three parallax depths. Fixed to the viewport so
-  // it covers the whole page at any scroll position; depth shows as size,
-  // speed, and how much each layer leans toward the pointer.
+  // gently twinkling dust in three parallax depths, plus a soft light that
+  // wanders the page on a slow Lissajous path. Fixed to the viewport so it
+  // covers the whole page at any scroll position. All colors derive from the
+  // active hermes theme (--color-primary / --color-foreground), re-resolved
+  // when the theme changes, so every theme gets its own shades.
   // -------------------------------------------------------------------------
+  var _themeProbeCanvas = null;
+  function resolveThemeRgb(varName, fallback) {
+    var probe = document.createElement("span");
+    probe.style.color = "var(" + varName + ", " + fallback + ")";
+    probe.style.display = "none";
+    document.body.appendChild(probe);
+    var col = getComputedStyle(probe).color;
+    probe.remove();
+    // Themes emit modern color syntax (color-mix, color(srgb …)) — let the
+    // canvas parse it: paint 1px and read it back.
+    if (!_themeProbeCanvas) {
+      _themeProbeCanvas = document.createElement("canvas");
+      _themeProbeCanvas.width = _themeProbeCanvas.height = 1;
+    }
+    var x = _themeProbeCanvas.getContext("2d", { willReadFrequently: true });
+    x.fillStyle = fallback;      // stays if `col` fails to parse
+    x.fillStyle = col;
+    x.clearRect(0, 0, 1, 1);
+    x.fillRect(0, 0, 1, 1);
+    var d = x.getImageData(0, 0, 1, 1).data;
+    return { r: d[0], g: d[1], b: d[2] };
+  }
+
   function Starfield() {
     var ref = useRef(null);
     useEffect(function () {
@@ -68,6 +93,23 @@
       var raf = 0;
       var running = true;
       var dpr = window.devicePixelRatio || 1;
+      var theme = { r: 20, g: 184, b: 166 };
+      var fore = { r: 230, g: 230, b: 240 };
+
+      function refreshPalette() {
+        theme = resolveThemeRgb("--color-primary", "#14b8a6");
+        fore = resolveThemeRgb("--color-foreground", "#e6e6f0");
+      }
+      // Theme switches change CSS vars via class/attribute flips on the
+      // document — watch for them, with a slow poll as the safety net.
+      var mo = new MutationObserver(refreshPalette);
+      mo.observe(document.documentElement,
+        { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
+      if (document.body) {
+        mo.observe(document.body,
+          { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
+      }
+      var poll = setInterval(refreshPalette, 3000);
 
       function resize() {
         dpr = window.devicePixelRatio || 1;
@@ -80,7 +122,7 @@
           depth: 0.35 + Math.random() * 0.65,     // 0=far, 1=near
           phase: Math.random() * Math.PI * 2,
           twinkle: 0.4 + Math.random() * 0.8,
-          hue: 210 + Math.random() * 70,
+          themed: Math.random() < 0.45,            // themed vs neutral dust
         });
       }
 
@@ -90,6 +132,28 @@
         eased.x += (pointer.x - eased.x) * 0.03;   // lazy parallax follow
         eased.y += (pointer.y - eased.y) * 0.03;
         ctx.clearRect(0, 0, w, hgt);
+
+        // The wandering light: a large, soft, theme-tinted glow drifting on
+        // a slow Lissajous path (one loop takes minutes).
+        var lx = (0.5 + 0.34 * Math.sin(t * 0.000041)) * w;
+        var ly = (0.42 + 0.30 * Math.sin(t * 0.000029 + 1.7)) * hgt;
+        var lr = Math.max(w, hgt) * 0.42;
+        var glow = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr);
+        glow.addColorStop(0, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.075)");
+        glow.addColorStop(0.55, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.028)");
+        glow.addColorStop(1, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, w, hgt);
+
+        // A second, dimmer counter-drifting light in the foreground tone.
+        var l2x = (0.5 - 0.38 * Math.sin(t * 0.000033 + 0.6)) * w;
+        var l2y = (0.55 + 0.28 * Math.cos(t * 0.000047)) * hgt;
+        var g2 = ctx.createRadialGradient(l2x, l2y, 0, l2x, l2y, lr * 0.7);
+        g2.addColorStop(0, "rgba(" + fore.r + "," + fore.g + "," + fore.b + ",0.035)");
+        g2.addColorStop(1, "rgba(" + fore.r + "," + fore.g + "," + fore.b + ",0)");
+        ctx.fillStyle = g2;
+        ctx.fillRect(0, 0, w, hgt);
+
         for (var i = 0; i < N; i++) {
           var s = stars[i];
           s.x += 0.000012 * (0.3 + s.depth);       // barely-there drift
@@ -100,8 +164,14 @@
           var py = (s.y + eased.y * 0.012 * s.depth) * hgt;
           var a = (0.10 + 0.16 * s.depth) *
             (0.7 + 0.3 * Math.sin(t * 0.00045 * s.twinkle + s.phase));
+          // Dust color: mostly-white blended toward the theme for "themed"
+          // motes, toward the foreground tone for neutral ones.
+          var base = s.themed ? theme : fore;
+          var cr = Math.round(base.r * 0.45 + 255 * 0.55);
+          var cg = Math.round(base.g * 0.45 + 255 * 0.55);
+          var cb = Math.round(base.b * 0.45 + 255 * 0.55);
           ctx.beginPath();
-          ctx.fillStyle = "hsla(" + s.hue + ", 65%, 80%, " + a + ")";
+          ctx.fillStyle = "rgba(" + cr + "," + cg + "," + cb + "," + a + ")";
           ctx.arc(px, py, (0.5 + s.depth * 0.9) * dpr, 0, Math.PI * 2);
           ctx.fill();
         }
@@ -111,6 +181,7 @@
         pointer.x = (e.clientX / window.innerWidth - 0.5) * 2;
         pointer.y = (e.clientY / window.innerHeight - 0.5) * 2;
       }
+      refreshPalette();
       resize();
       window.addEventListener("resize", resize);
       window.addEventListener("mousemove", onMove);
@@ -118,6 +189,8 @@
       return function () {
         running = false;
         cancelAnimationFrame(raf);
+        clearInterval(poll);
+        mo.disconnect();
         window.removeEventListener("resize", resize);
         window.removeEventListener("mousemove", onMove);
       };
@@ -279,7 +352,16 @@
           item.attempts > 1 && !done
             ? h("div", { className: "vcl-check-attempts" }, "Attempts: " + item.attempts)
             : null),
-        done ? null : h("span", { className: "vcl-check-caret" }, open ? "▾" : "▸")),
+        done
+          ? h("button", {
+              className: "vcl-redo-btn",
+              title: "Remove the check mark and redo this step (you'll be grilled again)",
+              onClick: function (e) {
+                e.stopPropagation();
+                props.onRedo(item.id);
+              },
+            }, "↺ Redo")
+          : h("span", { className: "vcl-check-caret" }, open ? "▾" : "▸")),
       !done && open ? h("div", { className: "vcl-check-body" },
         item.advice ? h("div", { className: "vcl-advice" },
           h("div", { className: "vcl-advice-label" }, "💡 How to do it"),
@@ -411,6 +493,14 @@
         .then(function () { setItemBusy(null); });
     }
 
+    function redoItem(itemId) {
+      setItemBusy(itemId); setItemVerdict(null);
+      postJSON("/checklist/redo", { itemId: itemId })
+        .then(function () { return refresh(); })
+        .catch(function (e) { setError(String((e && e.message) || e)); })
+        .then(function () { setItemBusy(null); });
+    }
+
     function defend(itemId, answerText) {
       setItemBusy(itemId);
       postJSON("/checklist/defend", { itemId: itemId, answer: answerText })
@@ -533,7 +623,7 @@
                 return h(ChecklistItem, {
                   key: item.id, item: item, busy: itemBusy,
                   lastVerdict: itemVerdict,
-                  onAttempt: attempt, onDefend: defend,
+                  onAttempt: attempt, onDefend: defend, onRedo: redoItem,
                 });
               }))
           : null,

@@ -59,6 +59,74 @@ def save_state(state: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, indent=2))
     tmp.replace(path)
+    try:
+        _sync_user_profile(state)
+    except Exception:
+        pass  # profile mirroring must never break the assessment
+
+
+# ---------------------------------------------------------------------------
+# Ambient user profile — hermes injects $HERMES_HOME/memories/USER.md into
+# EVERY session's system prompt (tools/memory_tool.MemoryStore), so mirroring
+# a compact summary there makes the whole system aware of the builder's
+# level, goals, and remaining steps. One managed entry, rewritten on every
+# state change; other entries are left untouched.
+# ---------------------------------------------------------------------------
+
+_PROFILE_PREFIX = "Value Creator Level (auto-updated by the value-creator-level plugin):"
+
+
+def _profile_entry(state: dict) -> str:
+    level = state.get("level", 0)
+    lines = [_PROFILE_PREFIX]
+    if level <= 0:
+        lines.append("Not yet assessed — the builder can take the placement "
+                     "interview on the Your Level page (/level).")
+        return "\n".join(lines)
+    lv = LEVELS[level - 1]
+    lines.append(f"Current level: {level} of 5 — {lv['name']} "
+                 f"({lv['tagline']}).")
+    badges = ", ".join(f"L{b['level']} {b['name']}"
+                       for b in state.get("badges", []))
+    if badges:
+        lines.append(f"Badges earned: {badges}.")
+    cl = state.get("checklist") or {}
+    items = cl.get("items") or []
+    if items:
+        target = cl.get("targetLevel")
+        done = [i for i in items if i.get("status") == "done"]
+        remaining = [i for i in items if i.get("status") != "done"]
+        lines.append(f"Goal: reach level {target} "
+                     f"({LEVELS[target - 1]['name']}). Progress "
+                     f"{len(done)}/{len(items)} prescription steps verified.")
+        if remaining:
+            lines.append("Remaining steps: " + "; ".join(
+                f"[{i['id']}] {i['text'][:90]}" for i in remaining) + ".")
+        else:
+            lines.append("All 10 steps verified — the level-up exam is "
+                         "unlocked on the Your Level page.")
+    elif level >= 5:
+        lines.append("Maximum level reached.")
+    lines.append("Live detail (advice, references, exact status): the "
+                 "value_level_status tool or the Your Level page (/level).")
+    text = "\n".join(lines)
+    return text[:900]  # good citizen inside USER.md's char budget
+
+
+def _sync_user_profile(state: dict) -> None:
+    delim = "\n\u00a7\n"
+    path = _home() / "memories" / "USER.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        raw = path.read_text()
+    except OSError:
+        raw = ""
+    entries = [e.strip() for e in raw.split(delim) if e.strip()]
+    entries = [e for e in entries if not e.startswith(_PROFILE_PREFIX)]
+    entries.append(_profile_entry(state))
+    tmp = path.with_suffix(".vcl-tmp")
+    tmp.write_text(delim.join(entries) + "\n")
+    tmp.replace(path)
 
 
 def _llm():
@@ -489,6 +557,24 @@ def defend_item(item_id: str, answer: str) -> dict:
         return {"ok": True, "passed": bool(parsed.get("passed")),
                 "rationale": verdict_rationale, "item": item,
                 "checklistComplete": all_done}
+
+
+def redo_item(item_id: str) -> dict:
+    """Remove a completed item's check mark so the builder can redo it.
+    The next completion goes through the full attempt/challenge/defend
+    grill again; attempts history is preserved."""
+    with _LOCK:
+        state = load_state()
+        item = _find_item(state, item_id)
+        if item is None:
+            return {"error": f"unknown item: {item_id}"}
+        if item["status"] != "done":
+            return {"error": "item is not completed"}
+        item["status"] = "open"
+        item["evidence"] = ""
+        item["challenge"] = ""
+        save_state(state)
+        return {"ok": True, "item": item}
 
 
 def _find_item(state: dict, item_id: str) -> Optional[dict]:

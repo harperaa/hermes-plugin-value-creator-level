@@ -14,6 +14,11 @@ def register(ctx) -> None:
         toolset="value_creator_level",
         schema=schemas.VALUE_LEVEL_STATUS,
         handler=value_level_status,
-        description="Current Value Creator Level state: level, badges, "
-                    "checklist progress, recent verdicts.",
+        description="The user's Value Creator Level profile: current level "
+                    "(1-5 'Levels of AI Building'), badges earned, and the "
+                    "10-step prescription checklist toward the next level — "
+                    "each remaining step with its how-to advice, references, "
+                    "and verification status. Call this whenever the user "
+                    "asks about their level, their remaining/next steps, how "
+                    "to level up, or their builder progress/goals.",
     )

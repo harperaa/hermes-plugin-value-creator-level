@@ -98,3 +98,12 @@ def checklist_attempt(body: AttemptBody) -> dict:
 @router.post("/checklist/defend")
 def checklist_defend(body: DefendBody) -> dict:
     return _raise_on_error(engine.defend_item(body.itemId, body.answer))
+
+
+class RedoBody(BaseModel):
+    itemId: str = ""
+
+
+@router.post("/checklist/redo")
+def checklist_redo(body: RedoBody) -> dict:
+    return _raise_on_error(engine.redo_item(body.itemId))
