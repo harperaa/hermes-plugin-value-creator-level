@@ -95,10 +95,18 @@
       var dpr = window.devicePixelRatio || 1;
       var theme = { r: 20, g: 184, b: 166 };
       var fore = { r: 230, g: 230, b: 240 };
+      var lightTheme = false;
+      var moteBase = 255;   // blend dust toward white (dark themes)
 
       function refreshPalette() {
         theme = resolveThemeRgb("--color-primary", "#14b8a6");
         fore = resolveThemeRgb("--color-foreground", "#e6e6f0");
+        // hermes defines no --color-background; the card tone tracks the
+        // theme's lightness, so use its luminance to pick dust polarity.
+        var card = resolveThemeRgb("--color-card", "#16162a");
+        var lum = 0.2126 * card.r + 0.7152 * card.g + 0.0722 * card.b;
+        lightTheme = lum > 140;
+        moteBase = lightTheme ? 0 : 255;   // dark motes on light themes
       }
       // Theme switches change CSS vars via class/attribute flips on the
       // document — watch for them, with a slow poll as the safety net.
@@ -139,8 +147,8 @@
         var ly = (0.42 + 0.30 * Math.sin(t * 0.000029 + 1.7)) * hgt;
         var lr = Math.max(w, hgt) * 0.42;
         var glow = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr);
-        glow.addColorStop(0, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.075)");
-        glow.addColorStop(0.55, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.028)");
+        glow.addColorStop(0, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.16)");
+        glow.addColorStop(0.55, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0.06)");
         glow.addColorStop(1, "rgba(" + theme.r + "," + theme.g + "," + theme.b + ",0)");
         ctx.fillStyle = glow;
         ctx.fillRect(0, 0, w, hgt);
@@ -149,7 +157,8 @@
         var l2x = (0.5 - 0.38 * Math.sin(t * 0.000033 + 0.6)) * w;
         var l2y = (0.55 + 0.28 * Math.cos(t * 0.000047)) * hgt;
         var g2 = ctx.createRadialGradient(l2x, l2y, 0, l2x, l2y, lr * 0.7);
-        g2.addColorStop(0, "rgba(" + fore.r + "," + fore.g + "," + fore.b + ",0.035)");
+        g2.addColorStop(0, "rgba(" + fore.r + "," + fore.g + "," + fore.b + "," +
+        (lightTheme ? 0.05 : 0.07) + ")");
         g2.addColorStop(1, "rgba(" + fore.r + "," + fore.g + "," + fore.b + ",0)");
         ctx.fillStyle = g2;
         ctx.fillRect(0, 0, w, hgt);
@@ -167,9 +176,9 @@
           // Dust color: mostly-white blended toward the theme for "themed"
           // motes, toward the foreground tone for neutral ones.
           var base = s.themed ? theme : fore;
-          var cr = Math.round(base.r * 0.45 + 255 * 0.55);
-          var cg = Math.round(base.g * 0.45 + 255 * 0.55);
-          var cb = Math.round(base.b * 0.45 + 255 * 0.55);
+          var cr = Math.round(base.r * 0.45 + moteBase * 0.55);
+          var cg = Math.round(base.g * 0.45 + moteBase * 0.55);
+          var cb = Math.round(base.b * 0.45 + moteBase * 0.55);
           ctx.beginPath();
           ctx.fillStyle = "rgba(" + cr + "," + cg + "," + cb + "," + a + ")";
           ctx.arc(px, py, (0.5 + s.depth * 0.9) * dpr, 0, Math.PI * 2);

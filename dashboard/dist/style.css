@@ -2,17 +2,27 @@
 
 .vcl-page {
   position: relative;
-  min-height: 100%;
+  min-height: 100vh;
   padding: 28px 32px 60px;
-  overflow: hidden;
-  /* Shades derive from the active hermes theme so a theme switch re-tints
-     the whole page (the canvas light does the same in JS). */
+}
+
+/* The background lives on a fixed full-viewport layer (like the canvas), so
+   it fills the whole pane regardless of how tall the content is. Shades
+   derive from the active hermes theme so a theme switch re-tints the page;
+   the canvas light does the same in JS. */
+.vcl-page::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  /* Translucent tints only — the host pane's own background shows through,
+     so the fill is uniform and the host header/chrome stay visible. */
   background:
-    radial-gradient(ellipse 80% 50% at 50% -10%,
-      color-mix(in srgb, var(--color-primary, #14b8a6) 11%, transparent), transparent),
-    radial-gradient(ellipse 60% 40% at 85% 110%,
-      color-mix(in srgb, var(--color-primary, #14b8a6) 7%, transparent), transparent),
-    var(--color-background, #0e0e1a);
+    radial-gradient(ellipse 80% 55% at 50% -10%,
+      color-mix(in srgb, var(--color-primary, #14b8a6) 13%, transparent), transparent),
+    radial-gradient(ellipse 60% 45% at 85% 110%,
+      color-mix(in srgb, var(--color-primary, #14b8a6) 9%, transparent), transparent);
 }
 
 .vcl-starfield {
@@ -21,7 +31,7 @@
   width: 100vw;
   height: 100vh;
   pointer-events: none;
-  opacity: 0.55;
+  opacity: 0.8;
   z-index: 0;
 }
 
@@ -55,7 +65,8 @@
   font-weight: 900;
   letter-spacing: -0.02em;
   margin: 0 0 6px;
-  background: linear-gradient(92deg, var(--color-foreground, #fff), #8ab0ff 70%, #b56bff);
+  background: linear-gradient(92deg, var(--color-foreground, #fff) 30%,
+    var(--color-primary, #5b8cff));
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -233,7 +244,7 @@
 /* ---- inputs / buttons ---- */
 .vcl-textarea {
   flex: 1; width: 100%;
-  background: var(--color-background, #0e0e1a);
+  background: color-mix(in srgb, var(--color-card, #16162a) 88%, var(--color-foreground, #888) 4%);
   color: var(--color-foreground, #eee);
   border: 1px solid var(--color-border, #333);
   border-radius: 10px;
