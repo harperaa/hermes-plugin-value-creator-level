@@ -287,7 +287,18 @@
         item.references && item.references.length ? h("div", { className: "vcl-refs" },
           h("div", { className: "vcl-advice-label" }, "📚 Where to learn"),
           item.references.map(function (r, i) {
-            return h("div", { key: i, className: "vcl-ref-row" }, "• " + r);
+            // The examiner names resources but never emits URLs (they would
+            // be hallucinated) — link each to a web search on the resource
+            // name so the destination is always real.
+            var name = r.split(/\s+[—–-]\s+/)[0] || r;
+            return h("a", {
+              key: i,
+              className: "vcl-ref-row vcl-ref-link",
+              href: "https://www.google.com/search?q=" + encodeURIComponent(name),
+              target: "_blank",
+              rel: "noreferrer",
+              title: "Search: " + name,
+            }, "• " + r + " ↗");
           })) : null,
         challenged
           ? h("div", null,

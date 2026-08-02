@@ -149,6 +149,12 @@
 }
 .vcl-refs .vcl-advice-label { color: #8ab0ff; }
 .vcl-ref-row { padding: 1px 0; }
+.vcl-ref-link {
+  display: block;
+  color: #8ab0ff;
+  text-decoration: none;
+}
+.vcl-ref-link:hover { text-decoration: underline; color: #aac6ff; }
 
 /* ---- cards ---- */
 .vcl-card {
