@@ -12,12 +12,13 @@
 }
 
 .vcl-starfield {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  width: 100%;
-  height: 100%;
+  width: 100vw;
+  height: 100vh;
   pointer-events: none;
-  opacity: 0.7;
+  opacity: 0.55;
+  z-index: 0;
 }
 
 .vcl-content {
@@ -125,6 +126,29 @@
 .vcl-badge-name { margin-top: 8px; font-weight: 700; font-size: 13px; }
 .vcl-dim { opacity: 0.45; }
 .vcl-badge-locked { filter: saturate(0.2); }
+
+/* ---- coaching advice + references ---- */
+.vcl-advice, .vcl-refs {
+  background: color-mix(in srgb, var(--color-primary, #14b8a6) 7%, transparent);
+  border-left: 3px solid color-mix(in srgb, var(--color-primary, #14b8a6) 55%, transparent);
+  border-radius: 8px;
+  padding: 10px 13px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-foreground, #ddd);
+}
+.vcl-advice-label {
+  font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-primary, #14b8a6);
+  margin-bottom: 4px;
+}
+.vcl-refs {
+  background: color-mix(in srgb, #5b8cff 7%, transparent);
+  border-left-color: color-mix(in srgb, #5b8cff 55%, transparent);
+}
+.vcl-refs .vcl-advice-label { color: #8ab0ff; }
+.vcl-ref-row { padding: 1px 0; }
 
 /* ---- cards ---- */
 .vcl-card {
@@ -248,15 +272,28 @@
 .vcl-verdict-list { font-size: 13px; color: var(--color-muted-foreground, #9aa0b4); margin-top: 4px; }
 
 /* ---- checklist ---- */
-.vcl-progressbar {
-  height: 8px; border-radius: 999px;
-  background: color-mix(in srgb, var(--color-border, #333) 60%, transparent);
-  overflow: hidden; margin-bottom: 6px;
+.vcl-progress10 {
+  display: flex; align-items: center; gap: 5px;
+  margin-bottom: 8px;
 }
-.vcl-progressfill {
-  height: 100%; border-radius: 999px;
-  background: linear-gradient(90deg, var(--color-primary, #14b8a6), #ffd700);
-  transition: width 0.5s ease;
+.vcl-progress-seg {
+  flex: 1; height: 18px; border-radius: 6px;
+  background: color-mix(in srgb, var(--color-border, #333) 45%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-border, #333) 70%, transparent);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700;
+  color: var(--color-muted-foreground, #9aa0b4);
+  transition: all 0.4s ease;
+}
+.vcl-progress-seg-on {
+  background: linear-gradient(120deg, var(--color-primary, #14b8a6), #5b8cff);
+  border-color: transparent;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-primary, #14b8a6) 50%, transparent);
+}
+.vcl-progress-num {
+  flex-shrink: 0; margin-left: 4px;
+  font-size: 13px; font-weight: 900;
+  color: var(--color-primary, #14b8a6);
 }
 .vcl-check-item {
   border-top: 1px solid color-mix(in srgb, var(--color-border, #333) 55%, transparent);

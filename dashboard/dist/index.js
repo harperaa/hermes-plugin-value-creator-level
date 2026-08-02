@@ -50,8 +50,10 @@
   };
 
   // -------------------------------------------------------------------------
-  // 3D starfield background — perspective-projected particles flying past,
-  // with a slow parallax drift toward the pointer.
+  // Ambient starfield — a subtle full-viewport layer of slowly drifting,
+  // gently twinkling dust in three parallax depths. Fixed to the viewport so
+  // it covers the whole page at any scroll position; depth shows as size,
+  // speed, and how much each layer leans toward the pointer.
   // -------------------------------------------------------------------------
   function Starfield() {
     var ref = useRef(null);
@@ -60,51 +62,54 @@
       if (!canvas) return;
       var ctx = canvas.getContext("2d");
       var stars = [];
-      var N = 220;
+      var N = 140;
       var pointer = { x: 0, y: 0 };
+      var eased = { x: 0, y: 0 };
       var raf = 0;
       var running = true;
+      var dpr = window.devicePixelRatio || 1;
 
       function resize() {
-        canvas.width = canvas.offsetWidth * (window.devicePixelRatio || 1);
-        canvas.height = canvas.offsetHeight * (window.devicePixelRatio || 1);
+        dpr = window.devicePixelRatio || 1;
+        canvas.width = window.innerWidth * dpr;
+        canvas.height = window.innerHeight * dpr;
       }
-      function spawn(s) {
-        s.x = (Math.random() - 0.5) * 2;
-        s.y = (Math.random() - 0.5) * 2;
-        s.z = Math.random() * 0.9 + 0.1;
-        s.hue = 220 + Math.random() * 80;
-        return s;
+      for (var i = 0; i < N; i++) {
+        stars.push({
+          x: Math.random(), y: Math.random(),
+          depth: 0.35 + Math.random() * 0.65,     // 0=far, 1=near
+          phase: Math.random() * Math.PI * 2,
+          twinkle: 0.4 + Math.random() * 0.8,
+          hue: 210 + Math.random() * 70,
+        });
       }
-      for (var i = 0; i < N; i++) stars.push(spawn({}));
 
-      function frame() {
+      function frame(t) {
         if (!running) return;
         var w = canvas.width, hgt = canvas.height;
+        eased.x += (pointer.x - eased.x) * 0.03;   // lazy parallax follow
+        eased.y += (pointer.y - eased.y) * 0.03;
         ctx.clearRect(0, 0, w, hgt);
-        var cx = w / 2 + pointer.x * w * 0.03;
-        var cy = hgt / 2 + pointer.y * hgt * 0.03;
         for (var i = 0; i < N; i++) {
           var s = stars[i];
-          s.z -= 0.0018;                      // fly toward the viewer
-          if (s.z <= 0.05) spawn(s);
-          var k = 0.5 / s.z;
-          var px = cx + s.x * k * w * 0.5;
-          var py = cy + s.y * k * hgt * 0.5;
-          if (px < 0 || px > w || py < 0 || py > hgt) { spawn(s); continue; }
-          var r = Math.max(0.4, (1 - s.z) * 2.4) * (window.devicePixelRatio || 1);
-          var a = Math.min(1, (1 - s.z) * 1.4);
+          s.x += 0.000012 * (0.3 + s.depth);       // barely-there drift
+          s.y -= 0.0000048 * (0.3 + s.depth);
+          if (s.x > 1.02) s.x = -0.02;
+          if (s.y < -0.02) s.y = 1.02;
+          var px = (s.x + eased.x * 0.012 * s.depth) * w;
+          var py = (s.y + eased.y * 0.012 * s.depth) * hgt;
+          var a = (0.10 + 0.16 * s.depth) *
+            (0.7 + 0.3 * Math.sin(t * 0.00045 * s.twinkle + s.phase));
           ctx.beginPath();
-          ctx.fillStyle = "hsla(" + s.hue + ", 80%, 75%, " + (a * 0.85) + ")";
-          ctx.arc(px, py, r, 0, Math.PI * 2);
+          ctx.fillStyle = "hsla(" + s.hue + ", 65%, 80%, " + a + ")";
+          ctx.arc(px, py, (0.5 + s.depth * 0.9) * dpr, 0, Math.PI * 2);
           ctx.fill();
         }
         raf = requestAnimationFrame(frame);
       }
       function onMove(e) {
-        var rect = canvas.getBoundingClientRect();
-        pointer.x = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
-        pointer.y = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+        pointer.x = (e.clientX / window.innerWidth - 0.5) * 2;
+        pointer.y = (e.clientY / window.innerHeight - 0.5) * 2;
       }
       resize();
       window.addEventListener("resize", resize);
@@ -276,6 +281,14 @@
             : null),
         done ? null : h("span", { className: "vcl-check-caret" }, open ? "▾" : "▸")),
       !done && open ? h("div", { className: "vcl-check-body" },
+        item.advice ? h("div", { className: "vcl-advice" },
+          h("div", { className: "vcl-advice-label" }, "💡 How to do it"),
+          h("div", null, item.advice)) : null,
+        item.references && item.references.length ? h("div", { className: "vcl-refs" },
+          h("div", { className: "vcl-advice-label" }, "📚 Where to learn"),
+          item.references.map(function (r, i) {
+            return h("div", { key: i, className: "vcl-ref-row" }, "• " + r);
+          })) : null,
         challenged
           ? h("div", null,
               h("div", { className: "vcl-challenge" }, "🎓 " + item.challenge),
@@ -368,7 +381,10 @@
         .then(function (r) {
           if (r && r.action === "verdict") {
             setVerdict(r.verdict);
-            burstConfetti(confettiRef.current);
+            var earned = r.state &&
+              ((st && r.state.level > st.level) ||
+               (st && (r.state.badges || []).length > (st.badges || []).length));
+            if (earned) burstConfetti(confettiRef.current);
           }
           return refresh();
         })
@@ -492,11 +508,14 @@
                 "Prescription — road to Level " + st.checklist.targetLevel,
                 h("span", { className: "vcl-count" }, doneCount + " / " +
                   st.checklist.items.length)),
-              h("div", { className: "vcl-progressbar" },
-                h("div", {
-                  className: "vcl-progressfill",
-                  style: { width: (doneCount / st.checklist.items.length * 100) + "%" },
-                })),
+              h("div", { className: "vcl-progress10" },
+                st.checklist.items.map(function (it, i) {
+                  return h("div", {
+                    key: i,
+                    className: "vcl-progress-seg" + (i < doneCount ? " vcl-progress-seg-on" : ""),
+                  }, i < doneCount ? "" : (i + 1));
+                }),
+                h("div", { className: "vcl-progress-num" }, doneCount + "/10")),
               h("div", { className: "vcl-hint" },
                 "Claiming an item summons the Examiner. Only defended items count."),
               st.checklist.items.map(function (item) {

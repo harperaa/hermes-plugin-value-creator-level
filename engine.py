@@ -138,8 +138,15 @@ _CHECKLIST_SCHEMA = {
                 "properties": {
                     "text": {"type": "string"},
                     "proof": {"type": "string"},
+                    "advice": {"type": "string"},
+                    "references": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 3,
+                        "items": {"type": "string"},
+                    },
                 },
-                "required": ["text", "proof"],
+                "required": ["text", "proof", "advice", "references"],
             },
         }
     },
@@ -362,7 +369,16 @@ def _build_checklist(state: dict) -> dict:
         f"{key} Each item must be a real-world action with observable "
         f"output (not 'reflect on X'), tailored to their situation from the "
         f"interview. 'proof' = one line stating what evidence would prove "
-        f"the item was truly done. Order them as a progression."
+        f"the item was truly done. Order them as a progression. "
+        f"For EVERY item also write: 'advice' — 3-5 sentences of concrete "
+        f"how-to coaching in second person (the method, the pitfalls, what "
+        f"good looks like) so the builder can actually execute it, not just "
+        f"be tested on it; and 'references' — 2-3 named real resources that "
+        f"genuinely help with this item (books, well-known essays/talks, "
+        f"frameworks, tools, or communities), each with a clause on why it "
+        f"helps. Name real, widely-known resources only; if unsure one "
+        f"exists, give a search phrase instead. NEVER invent URLs — names "
+        f"and search phrases only."
     )
     payload = json.dumps({
         "verdict": {k: last.get(k) for k in ("level", "rationale",
@@ -377,6 +393,9 @@ def _build_checklist(state: dict) -> dict:
             "id": f"L{target}-{i + 1}",
             "text": (it.get("text") or "").strip(),
             "proof": (it.get("proof") or "").strip(),
+            "advice": (it.get("advice") or "").strip(),
+            "references": [str(r).strip() for r in (it.get("references") or [])
+                           if str(r).strip()],
             "status": "open",          # open | challenged | done
             "evidence": "",
             "challenge": "",
