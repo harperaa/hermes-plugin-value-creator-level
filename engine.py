@@ -21,8 +21,64 @@ except ImportError:  # standalone import (dashboard plugin_api path)
 
 PLUGIN_ID = "value-creator-level"
 
-MIN_QUESTIONS = 4
-MAX_QUESTIONS = 8
+MIN_QUESTIONS = 5
+MAX_QUESTIONS = 10
+
+# Skill-dimension ladders, easiest rung first. The ENGINE schedules these
+# on fixed turns, dictates the exact question, grades every answer via the
+# schema, and stops a ladder after two misses — model drift can't skip the
+# basics or open with jargon. Each dimension is one factor in the level.
+LADDERS: dict[str, list[str]] = {
+    "security": [
+        "How do you keep track of your passwords — and do you reuse the "
+        "same one across accounts?",
+        "Do you use two-step verification (a code from a text or an app "
+        "when you log in) on your important accounts like email?",
+        "Where are your app's secret keys — like an AI API key — stored "
+        "right now?",
+        "How do you handle any customer information you collect — where "
+        "does it live, and who can see it?",
+        "Have you set up email authentication (SPF/DKIM/DMARC) on any "
+        "domain you send from?",
+        "If an attacker wanted to hurt your product or users, what's the "
+        "worst thing they could do — and what stops them?",
+        "How are you thinking about AI-specific attacks — like prompt "
+        "injection — against what you're building?",
+    ],
+    "ai": [
+        "In your own words, what is an AI model like ChatGPT actually "
+        "doing when you ask it something?",
+        "What makes one prompt work better than another?",
+        "What's the difference between chatting with an AI and your "
+        "product calling an AI through an API?",
+        "What is a context window, and why does it limit what an AI can "
+        "do for you?",
+        "When would you reach for embeddings or RAG instead of just a "
+        "bigger prompt?",
+        "What are AI agents and tool-calling — and where do they break "
+        "down today?",
+        "How do you evaluate whether a model or prompt change made your "
+        "product better or worse?",
+    ],
+    "coding": [
+        "Do you write any code yourself — or does someone (or an AI) "
+        "write it for you?",
+        "If your app broke right now with an error message, what would "
+        "you do first?",
+        "Do you use version control like git — what's your flow when you "
+        "change something?",
+        "How do you test changes before your users see them?",
+        "Walk me through your app's architecture — what talks to what?",
+        "A dependency or API you rely on just broke in production — how "
+        "do you handle it?",
+        "What would you refactor first in your codebase, and why that?",
+    ],
+}
+LADDER_MAX_MISSES = 2
+# builder-answer count -> which ladder fires that turn (rotating; a ladder
+# that's capped or finished silently yields the turn back to business)
+_LADDER_TURNS = {2: "ai", 3: "security", 4: "coding",
+                 6: "ai", 7: "security", 8: "coding"}
 CHECKLIST_SIZE = 10
 
 _LOCK = threading.RLock()
@@ -178,20 +234,15 @@ _EXAMINER_PERSONA = (
     "probe customers, distribution, thesis stability under lab-news pressure, "
     "and domain foresight. Never reveal the rubric or your scoring. Keep "
     "questions under 60 words, punchy, direct, second person.\n"
-    "SECURITY PROBE (mandatory, every interview): climb a short "
-    "security-awareness ladder, ONE simple question per turn. ALWAYS "
-    "start at the floor with a plain password question ('How do you keep "
-    "track of your passwords?') — assume they know NOTHING; never open "
-    "with API keys, tokens, or any jargon a beginner wouldn't recognize, "
-    "and never bundle several security topics into one question. Climb "
-    "one rung per good answer: passwords -> MFA -> where secrets/API "
-    "keys live -> customer-data handling -> email/domain auth -> threat "
-    "modeling -> AI-era attacks. STOP the ladder the moment they miss or "
-    "can't answer TWO security questions — that's their ceiling; return "
-    "to the business themes. Their security standing is ONE factor among "
-    "the themes you weigh for the overall level, never a veto. Record it "
-    "in the verdict's securityNotes: what they do, where their ceiling "
-    "was, and the first gap to close.\n\n"
+    "SKILL LADDERS (security, AI understanding, coding): some turns "
+    "carry a mandatory ladder question chosen by the system — when "
+    "instructed, ask THAT question (adapt wording minimally to their "
+    "context, ONE topic only, add nothing). After any ladder answer, "
+    "grade it in ladderAnswerGood: true only if they meaningfully know/"
+    "do the thing; false for don't, don't know, or dodge. Each dimension "
+    "is ONE factor among the themes you weigh, never a veto. At verdict "
+    "time summarize each in securityNotes, aiNotes, and codingNotes: "
+    "what they know/do, where their ceiling was, the first gap.\n\n"
     "RUBRIC:\n" + rubric_text()
 )
 
@@ -205,6 +256,9 @@ _QUESTION_SCHEMA = {
         "strengths": {"type": "array", "items": {"type": "string"}},
         "gaps": {"type": "array", "items": {"type": "string"}},
         "securityNotes": {"type": "string"},
+        "aiNotes": {"type": "string"},
+        "codingNotes": {"type": "string"},
+        "ladderAnswerGood": {"type": "boolean"},
     },
     "required": ["action"],
 }
@@ -276,11 +330,21 @@ def start_assessment(mode: str = "initial") -> dict:
                 return {"error": "checklist not complete — finish and defend all 10 items first"}
             target = cl.get("targetLevel")
         opening = _opening_question(state, mode, target)
+        ladders = {}
+        hist = state.get("history") or []
+        prev = (hist[-1].get("ladders") or {}) if hist else {}
+        for name in LADDERS:
+            start_rung = 0
+            if mode == "levelup":
+                start_rung = max(0, int((prev.get(name) or {}).get("rung", 0) or 0) - 1)
+            ladders[name] = {"rung": start_rung, "misses": 0}
         state["assessment"] = {
             "mode": mode,
             "targetLevel": target,
             "startedAt": time.time(),
             "messages": [{"role": "examiner", "text": opening}],
+            "ladders": ladders,
+            "pendingLadder": None,
         }
         save_state(state)
         return {"ok": True, "assessment": state["assessment"]}
@@ -347,7 +411,36 @@ def answer_assessment(text: str) -> dict:
         mode = a.get("mode", "initial")
         target = a.get("targetLevel")
 
+        # Deterministic skill ladders: does a rung fire this turn?
+        ladders = a.setdefault("ladders", {n: {"rung": 0, "misses": 0}
+                                           for n in LADDERS})
+        pending = a.get("pendingLadder")
+        ask_name = None
+        if not force_verdict:
+            cand = _LADDER_TURNS.get(n_answers)
+            if cand:
+                st_l = ladders.setdefault(cand, {"rung": 0, "misses": 0})
+                if (st_l["misses"] < LADDER_MAX_MISSES
+                        and st_l["rung"] < len(LADDERS[cand])):
+                    ask_name = cand
+
         instructions = _EXAMINER_PERSONA + "\n\n"
+        if pending:
+            instructions += (
+                f"The builder just answered a {pending}-ladder question. "
+                "You MUST set ladderAnswerGood (true only if they "
+                "genuinely know/do it; false for don't / don't know / "
+                "dodge).\n"
+            )
+        if ask_name:
+            q_text = LADDERS[ask_name][ladders[ask_name]["rung"]]
+            instructions += (
+                f"THIS TURN IS A MANDATORY {ask_name.upper()}-LADDER TURN. "
+                "Your next question (action='question') MUST be exactly "
+                "this, minimally adapted to their context, ONE topic, "
+                "nothing else bundled in: "
+                f"\"{q_text}\"\n"
+            )
         if mode == "levelup" and target:
             instructions += (
                 f"LEVEL-UP EXAM for level {target}. Bar: "
@@ -383,9 +476,20 @@ def answer_assessment(text: str) -> dict:
             save_state(state)
             return {"error": f"examiner unavailable: {exc}"}
 
+        # grade the pending rung answer regardless of what comes next
+        if pending:
+            a["pendingLadder"] = None
+            st_l = ladders.setdefault(pending, {"rung": 0, "misses": 0})
+            if parsed.get("ladderAnswerGood") is True:
+                st_l["rung"] = int(st_l.get("rung", 0)) + 1
+            else:
+                st_l["misses"] = int(st_l.get("misses", 0)) + 1
+
         if parsed.get("action") == "question" and not force_verdict:
             q = (parsed.get("question") or "").strip() or \
                 "Go deeper — give me the specifics behind that."
+            if ask_name:
+                a["pendingLadder"] = ask_name
             a["messages"].append({"role": "examiner", "text": q})
             save_state(state)
             return {"ok": True, "action": "question", "assessment": a}
@@ -404,6 +508,10 @@ def answer_assessment(text: str) -> dict:
             "strengths": parsed.get("strengths") or [],
             "gaps": parsed.get("gaps") or [],
             "securityNotes": (parsed.get("securityNotes") or "").strip(),
+            "aiNotes": (parsed.get("aiNotes") or "").strip(),
+            "codingNotes": (parsed.get("codingNotes") or "").strip(),
+            "ladders": {n: dict(v) for n, v in
+                        (a.get("ladders") or {}).items()},
             "mode": mode,
             "at": time.time(),
             # Full interview transcript — the mentee's answers carry real
@@ -464,6 +572,9 @@ def _build_checklist(state: dict) -> dict:
         f"their actual gaps first — if the basics are missing, prescribe "
         f"the basics regardless of business level — then stretch one step "
         f"harder; never prescribe what they demonstrably already do. "
+        f"Calibrate the WHOLE list's technical depth to their assessed AI "
+        f"understanding (aiAssessment) and coding ability "
+        f"(codingAssessment): meet them where they are, stretch one step. "
         f"Keep the total at exactly {CHECKLIST_SIZE}: "
         f"consolidate related business actions into combined items where "
         f"needed so no business content is dropped to make room. "
@@ -481,6 +592,9 @@ def _build_checklist(state: dict) -> dict:
         "verdict": {k: last.get(k) for k in ("level", "rationale",
                                              "strengths", "gaps")},
         "securityAssessment": last.get("securityNotes", ""),
+        "aiAssessment": last.get("aiNotes", ""),
+        "codingAssessment": last.get("codingNotes", ""),
+        "ladderResults": last.get("ladders", {}),
         "recentInterview": state.get("history", [])[-1:],
     })
     parsed = _structured(instructions, payload, _CHECKLIST_SCHEMA,

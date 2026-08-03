@@ -288,3 +288,76 @@ def test_verdict_persists_interview_transcript(home, scripted):
     assert last["transcript"][0]["role"] == "examiner"
     assert any(m["role"] == "builder" and "answer 1" in m["text"]
                for m in last["transcript"])
+
+
+def test_ladder_mechanics_deterministic(home, scripted):
+    """Ladders fire on fixed turns, grade answers, and stop at 2 misses."""
+    queue, fake = scripted
+    queue[:] = [{"question": "What are you building?"}]
+    engine.start_assessment("initial")
+
+    # answer 1: business turn — no ladder directive
+    queue[:] = [{"action": "question", "question": "biz?"}]
+    engine.answer_assessment("a1")
+    assert "MANDATORY" not in fake.calls[-1][0]
+
+    # answer 2: AI rung 1 must be dictated verbatim
+    queue[:] = [{"action": "question", "question": "What is an AI model doing?"}]
+    engine.answer_assessment("a2")
+    assert "MANDATORY AI-LADDER TURN" in fake.calls[-1][0]
+    assert engine.LADDERS["ai"][0][:30] in fake.calls[-1][0]
+
+    # answer 3: grades the AI answer (good) AND dictates security rung 1
+    queue[:] = [{"action": "question", "question": "passwords?",
+                 "ladderAnswerGood": True}]
+    engine.answer_assessment("it predicts the next token based on training")
+    ins = fake.calls[-1][0]
+    assert "answered a ai-ladder question" in ins
+    assert "MANDATORY SECURITY-LADDER TURN" in ins
+    assert "keep track of your passwords" in ins
+    st = engine.load_state()["assessment"]
+    assert st["ladders"]["ai"]["rung"] == 1 and st["ladders"]["ai"]["misses"] == 0
+
+    # answer 4: grades security (miss) + coding rung dictated
+    queue[:] = [{"action": "question", "question": "code?",
+                 "ladderAnswerGood": False}]
+    engine.answer_assessment("my dog's name for everything")
+    st = engine.load_state()["assessment"]
+    assert st["ladders"]["security"]["misses"] == 1
+    assert "MANDATORY CODING-LADDER TURN" in fake.calls[-1][0]
+
+    # answer 5: grade coding (miss); business turn
+    queue[:] = [{"action": "question", "question": "biz2?",
+                 "ladderAnswerGood": False}]
+    engine.answer_assessment("no idea")
+    assert engine.load_state()["assessment"]["ladders"]["coding"]["misses"] == 1
+
+    # answer 6: AI rung 2 fires (rung advanced earlier)
+    queue[:] = [{"action": "question", "question": "prompt?"}]
+    engine.answer_assessment("a6")
+    ins = fake.calls[-1][0]
+    assert "MANDATORY AI-LADDER TURN" in ins
+    assert engine.LADDERS["ai"][1][:25] in ins
+
+    # answer 7: grade AI rung2 (miss #1) + security rung 1 again (1 miss so far)
+    queue[:] = [{"action": "question", "question": "sec again?",
+                 "ladderAnswerGood": False}]
+    engine.answer_assessment("a7")
+    ins = fake.calls[-1][0]
+    assert "MANDATORY SECURITY-LADDER TURN" in ins
+
+    # answer 8: grade security (miss #2 -> capped) + coding turn fires
+    queue[:] = [{"action": "question", "question": "code2?",
+                 "ladderAnswerGood": False}]
+    engine.answer_assessment("a8")
+    st = engine.load_state()["assessment"]
+    assert st["ladders"]["security"]["misses"] == 2
+
+    # verdict persists ladder results
+    queue[:] = [{"action": "verdict", "level": 1, "rationale": "r",
+                 "securityNotes": "s", "aiNotes": "a", "codingNotes": "c",
+                 "ladderAnswerGood": False}]
+    r = engine.answer_assessment("done")
+    v = r["verdict"]
+    assert v["ladders"]["security"]["misses"] >= 2
+    assert v["aiNotes"] == "a" and v["codingNotes"] == "c"
