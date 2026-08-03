@@ -565,9 +565,13 @@
     useEffect(function () { refresh(); }, [refresh]);
     useEffect(function () {
       if (!st || !st.checklistGenerating) return;
-      var t = window.setTimeout(refresh, 5000);
-      return function () { window.clearTimeout(t); };
-    }, [st && st.checklistGenerating, st && st.checklist, refresh]);
+      // Interval, not a one-shot: the effect deps don't change between
+      // polls while generation runs, so a setTimeout would fire once and
+      // never re-arm (the bug that made 'prescribing…' hang until a manual
+      // refresh). The interval survives until checklistGenerating flips.
+      var iv = window.setInterval(refresh, 4000);
+      return function () { window.clearInterval(iv); };
+    }, [st && st.checklistGenerating, refresh]);
 
     function startAssessment(mode) {
       setBusy(true); setVerdict(null);

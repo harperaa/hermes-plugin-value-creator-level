@@ -25,7 +25,7 @@ MIN_QUESTIONS = 4
 MAX_QUESTIONS = 8
 CHECKLIST_SIZE = 10
 
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 
 
 def _home() -> Path:
@@ -401,14 +401,13 @@ def answer_assessment(text: str) -> dict:
         if level > prev or prev == 0:
             state["level"] = level
             _award_badge(state, level, rationale)
-        new_checklist = None
-        if state["level"] < 5:
-            try:
-                new_checklist = _build_checklist(state)
-                state["checklist"] = new_checklist
-            except Exception:
-                state["checklist"] = state.get("checklist")  # keep old on failure
-        else:
+        if state["level"] >= 5:
+            state["checklist"] = None
+        elif level > prev or prev == 0 or not (state.get("checklist") or {}).get("items"):
+            # New level (or first placement): the prescription is generated
+            # in the BACKGROUND (auto-prescribe on the next state read) so
+            # the verdict lands immediately instead of after a second long
+            # LLM call. A failed level-up keeps the existing checklist.
             state["checklist"] = None
         save_state(state)
         return {"ok": True, "action": "verdict", "verdict": verdict,
@@ -563,7 +562,7 @@ def defend_item(item_id: str, answer: str) -> dict:
                 "checklistComplete": all_done}
 
 
-_ENSURE_FLAG_LOCK = threading.Lock()
+_ENSURE_FLAG_LOCK = threading.RLock()
 _ensure_running = False
 _ASYNC_ENSURE = True   # tests set False to run generation inline
 
@@ -598,8 +597,9 @@ def kick_ensure_checklist() -> bool:
 
 
 def ensure_checklist() -> dict:
-    """Self-heal: generate the prescription when a leveled builder has none
-    (e.g. generation failed at verdict time). No-op when one exists."""
+    """Generate the prescription when a leveled builder has none. The LLM
+    call runs OUTSIDE the state lock so the page stays responsive during
+    the ~30-60s generation."""
     with _LOCK:
         state = load_state()
         level = state.get("level", 0)
@@ -611,12 +611,22 @@ def ensure_checklist() -> dict:
         if not state.get("history"):
             state["history"] = [{"level": level, "rationale": "", "mode": "initial",
                                  "strengths": [], "gaps": [], "at": time.time()}]
-        try:
-            state["checklist"] = _build_checklist(state)
-        except Exception as exc:
-            return {"error": f"examiner unavailable: {exc}"}
+            save_state(state)
+        snapshot = json.loads(json.dumps(state))
+    try:
+        checklist = _build_checklist(snapshot)
+    except Exception as exc:
+        return {"error": f"examiner unavailable: {exc}"}
+    with _LOCK:
+        state = load_state()
+        cl = state.get("checklist")
+        if cl and cl.get("items"):
+            return {"ok": True, "already": True}
+        if state.get("level") != level:
+            return {"error": "level changed during generation — discarded"}
+        state["checklist"] = checklist
         save_state(state)
-        return {"ok": True}
+    return {"ok": True}
 
 
 def redo_item(item_id: str) -> dict:
@@ -660,11 +670,15 @@ def _find_item(state: dict, item_id: str) -> Optional[dict]:
 # ---------------------------------------------------------------------------
 
 def public_state(state: Optional[dict] = None) -> dict:
+    # Only a FRESH read may kick generation: snapshot renders (e.g. the
+    # verdict return path, which holds the state lock) must never start
+    # work — the page's next poll does the kicking.
+    may_kick = state is None
     state = state or load_state()
     generating = False
     if _checklist_missing(state):
-        # Auto-heal: a defined badge must always carry a prescription.
-        kick_ensure_checklist()
+        if may_kick:
+            kick_ensure_checklist()
         generating = True
     cl = state.get("checklist")
     return {

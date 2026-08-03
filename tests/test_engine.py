@@ -22,6 +22,7 @@ import engine  # noqa: E402
 @pytest.fixture()
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(engine, "_ASYNC_ENSURE", False)
     return tmp_path
 
 
@@ -56,9 +57,15 @@ def _drive_to_verdict(queue, level, n_questions=3):
     queue[:] = [
         {"action": "verdict", "level": level, "rationale": "Because.",
          "strengths": ["s"], "gaps": ["g"]},
-        _ten_items(),
     ]
     return engine.answer_assessment("final answer")
+
+
+def _generate(queue, prefix="Do thing"):
+    """Verdicts leave checklist=None; the next state read auto-prescribes
+    (inline here via _ASYNC_ENSURE=False)."""
+    queue[:] = [_ten_items(prefix)]
+    return engine.public_state()
 
 
 def test_placement_badge_checklist_profile(home, scripted):
@@ -69,6 +76,11 @@ def test_placement_badge_checklist_profile(home, scripted):
 
     r = _drive_to_verdict(queue, level=2)
     assert r["action"] == "verdict" and r["verdict"]["level"] == 2
+    # verdict returns IMMEDIATELY — the prescription is generated on the
+    # next state read, not inside the answer round trip
+    assert engine.load_state()["checklist"] is None
+    ps = _generate(queue)
+    assert ps["checklistGenerating"] is True or ps["checklist"]
 
     st = engine.load_state()
     assert st["level"] == 2
@@ -96,6 +108,7 @@ def test_grill_fail_then_pass_and_redo(home, scripted):
     queue[:] = [{"question": "Q"}]
     engine.start_assessment("initial")
     _drive_to_verdict(queue, level=2)
+    _generate(queue)
 
     item_id = engine.load_state()["checklist"]["items"][0]["id"]
     assert engine.attempt_item(item_id, "")["error"]
@@ -131,6 +144,7 @@ def test_levelup_gating_and_verdicts(home, scripted):
     queue[:] = [{"question": "Q"}]
     engine.start_assessment("initial")
     _drive_to_verdict(queue, level=2)
+    _generate(queue)
 
     assert "not complete" in engine.start_assessment("levelup")["error"]
 
@@ -149,6 +163,8 @@ def test_levelup_gating_and_verdicts(home, scripted):
     queue[:] = [{"action": "verdict", "level": 2, "rationale": "Not yet."}]
     r = engine.answer_assessment("a4")
     assert r["verdict"]["level"] == 2 and engine.load_state()["level"] == 2
+    # failed level-up keeps the existing (completed) checklist
+    assert engine.load_state()["checklist"]["items"]
 
     # passed exam levels up, awards badge, prescribes the next checklist
     st = engine.load_state()
@@ -160,11 +176,10 @@ def test_levelup_gating_and_verdicts(home, scripted):
     for i in range(3):
         queue[:] = [{"action": "question", "question": "More?"}]
         engine.answer_assessment(f"b{i}")
-    queue[:] = [
-        {"action": "verdict", "level": 3, "rationale": "Shown."},
-        _ten_items("L4 step"),
-    ]
+    queue[:] = [{"action": "verdict", "level": 3, "rationale": "Shown."}]
     engine.answer_assessment("b4")
+    assert engine.load_state()["checklist"] is None  # regenerating for L4
+    _generate(queue, "L4 step")
     st = engine.load_state()
     assert st["level"] == 3
     assert [b["level"] for b in st["badges"]] == [2, 3]
@@ -179,7 +194,7 @@ def test_max_questions_force_verdict(home, scripted):
         queue[:] = [{"action": "question", "question": "More?"}]
         engine.answer_assessment(f"c{i}")
     # examiner tries to keep asking — engine forces the verdict anyway
-    queue[:] = [{"action": "question", "question": "One more?"}, _ten_items()]
+    queue[:] = [{"action": "question", "question": "One more?"}]
     r = engine.answer_assessment("final")
     assert r["action"] == "verdict"
 
@@ -189,6 +204,7 @@ def test_reset_all_wipes_state_and_profile(home, scripted):
     queue[:] = [{"question": "Q"}]
     engine.start_assessment("initial")
     _drive_to_verdict(queue, level=2)
+    _generate(queue)
 
     st = engine.load_state()
     assert st["level"] == 2 and st["badges"] and st["checklist"]
@@ -246,9 +262,8 @@ def test_ensure_checklist_self_heals(home, scripted):
     assert engine.ensure_checklist()["error"]
 
 
-def test_public_state_auto_prescribes(home, scripted, monkeypatch):
+def test_public_state_auto_prescribes(home, scripted):
     queue, _ = scripted
-    monkeypatch.setattr(engine, "_ASYNC_ENSURE", False)
     state = engine._default_state()
     state["level"] = 2
     state["badges"] = [{"level": 2, "name": "The Listener", "emoji": "👂",
