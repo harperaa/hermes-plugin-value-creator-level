@@ -390,6 +390,10 @@ def answer_assessment(text: str) -> dict:
             "gaps": parsed.get("gaps") or [],
             "mode": mode,
             "at": time.time(),
+            # Full interview transcript — the mentee's answers carry real
+            # business facts other plugins (the Roadmap Coach) mine so the
+            # user never has to repeat themselves.
+            "transcript": list(a["messages"]),
         }
         state["history"].append(verdict)
         state["assessment"] = None

@@ -262,3 +262,14 @@ def test_public_state_auto_prescribes(home, scripted, monkeypatch):
     ps = engine.public_state()                 # next read: healed
     assert ps["checklistGenerating"] is False
     assert ps["checklist"]["targetLevel"] == 3
+
+
+def test_verdict_persists_interview_transcript(home, scripted):
+    queue, _ = scripted
+    queue[:] = [{"question": "What are you building?"}]
+    engine.start_assessment("initial")
+    _drive_to_verdict(queue, level=2)
+    last = engine.load_state()["history"][-1]
+    assert last["transcript"][0]["role"] == "examiner"
+    assert any(m["role"] == "builder" and "answer 1" in m["text"]
+               for m in last["transcript"])
