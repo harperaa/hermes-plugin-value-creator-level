@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 try:
-    from .framework import LEVELS, LEVEL_UP_KEYS, rubric_text
+    from .framework import LEVELS, LEVEL_UP_KEYS, level_info, rubric_text
 except ImportError:  # standalone import (dashboard plugin_api path)
-    from framework import LEVELS, LEVEL_UP_KEYS, rubric_text  # type: ignore
+    from framework import LEVELS, LEVEL_UP_KEYS, level_info, rubric_text  # type: ignore
 
 PLUGIN_ID = "value-creator-level"
 
@@ -226,7 +226,9 @@ def _structured(instructions: str, payload: str, schema: dict,
 _EXAMINER_PERSONA = (
     "You are the Examiner for 'The Levels of AI Building' — sharp, warm, and "
     "impossible to bluff. You interview an AI builder to place them on the "
-    "5-level ladder below. You are FAIR but skeptical-by-default about high "
+    "ladder below (levels 0-5). Builders make APPS and SERVICES alike — "
+    "never assume software; a done-for-you service powered by AI counts "
+    "fully. You are FAIR but skeptical-by-default about high "
     "levels: levels 4 and 5 are rare, and claims at that altitude must survive "
     "hard challenge. Grill specifics: names, numbers, channels, the exact "
     "thesis sentence, the exact 6-12 month capability forecast. One question "
@@ -243,6 +245,17 @@ _EXAMINER_PERSONA = (
     "is ONE factor among the themes you weigh, never a veto. At verdict "
     "time summarize each in securityNotes, aiNotes, and codingNotes: "
     "what they know/do, where their ceiling was, the first gap.\n\n"
+    "LEVEL 0 (Curious) RULES: if they have NO concrete app or service "
+    "idea, or cannot show the most basic sense of what AI does, the "
+    "placement is level 0 — honest and encouraging, never shaming. BUT "
+    "give them a real chance first: when someone says 'I don't know' or "
+    "gives nothing, RETRY before concluding — rephrase simpler and more "
+    "concretely ('When you type a question into ChatGPT, what do you "
+    "think happens? A rough guess is fine'), and for the idea, dig twice "
+    "('Is there a problem at work or in life you wish something handled "
+    "for you? A service you could offer counts too'). Two genuine "
+    "attempts each on the idea and on basic AI understanding before a "
+    "level-0 verdict.\n\n"
     "RUBRIC:\n" + rubric_text()
 )
 
@@ -251,7 +264,7 @@ _QUESTION_SCHEMA = {
     "properties": {
         "action": {"type": "string", "enum": ["question", "verdict"]},
         "question": {"type": "string"},
-        "level": {"type": "integer", "minimum": 1, "maximum": 5},
+        "level": {"type": "integer", "minimum": 0, "maximum": 5},
         "rationale": {"type": "string"},
         "strengths": {"type": "array", "items": {"type": "string"}},
         "gaps": {"type": "array", "items": {"type": "string"}},
@@ -416,7 +429,12 @@ def answer_assessment(text: str) -> dict:
                                            for n in LADDERS})
         pending = a.get("pendingLadder")
         ask_name = None
-        if not force_verdict:
+        retrying = False
+        retry = a.pop("retryLadder", None)
+        if not force_verdict and retry:
+            ask_name = retry
+            retrying = True
+        elif not force_verdict:
             cand = _LADDER_TURNS.get(n_answers)
             if cand:
                 st_l = ladders.setdefault(cand, {"rung": 0, "misses": 0})
@@ -434,13 +452,22 @@ def answer_assessment(text: str) -> dict:
             )
         if ask_name:
             q_text = LADDERS[ask_name][ladders[ask_name]["rung"]]
-            instructions += (
-                f"THIS TURN IS A MANDATORY {ask_name.upper()}-LADDER TURN. "
-                "Your next question (action='question') MUST be exactly "
-                "this, minimally adapted to their context, ONE topic, "
-                "nothing else bundled in: "
-                f"\"{q_text}\"\n"
-            )
+            if retrying:
+                instructions += (
+                    f"THIS TURN IS A {ask_name.upper()}-LADDER RETRY. They "
+                    "may not have understood the question — ask the SAME "
+                    "thing again but simpler and more concrete, with a "
+                    "small example, reassuring them a rough guess is fine. "
+                    f"The topic to retry: \"{q_text}\"\n"
+                )
+            else:
+                instructions += (
+                    f"THIS TURN IS A MANDATORY {ask_name.upper()}-LADDER TURN. "
+                    "Your next question (action='question') MUST be exactly "
+                    "this, minimally adapted to their context, ONE topic, "
+                    "nothing else bundled in: "
+                    f"\"{q_text}\"\n"
+                )
         if mode == "levelup" and target:
             instructions += (
                 f"LEVEL-UP EXAM for level {target}. Bar: "
@@ -476,14 +503,21 @@ def answer_assessment(text: str) -> dict:
             save_state(state)
             return {"error": f"examiner unavailable: {exc}"}
 
-        # grade the pending rung answer regardless of what comes next
+        # grade the pending rung answer regardless of what comes next.
+        # A failed FIRST attempt on a rung earns one deterministic retry
+        # (maybe they didn't understand the question) before a miss counts.
         if pending:
             a["pendingLadder"] = None
             st_l = ladders.setdefault(pending, {"rung": 0, "misses": 0})
             if parsed.get("ladderAnswerGood") is True:
                 st_l["rung"] = int(st_l.get("rung", 0)) + 1
+                st_l["retried"] = False
+            elif not st_l.get("retried"):
+                st_l["retried"] = True
+                a["retryLadder"] = pending
             else:
                 st_l["misses"] = int(st_l.get("misses", 0)) + 1
+                st_l["retried"] = False
 
         if parsed.get("action") == "question" and not force_verdict:
             q = (parsed.get("question") or "").strip() or \
@@ -496,8 +530,8 @@ def answer_assessment(text: str) -> dict:
 
         # Verdict
         level = parsed.get("level")
-        if not isinstance(level, int) or not 1 <= level <= 5:
-            level = 1
+        if not isinstance(level, int) or not 0 <= level <= 5:
+            level = 0
         if mode == "levelup" and target:
             passed = level >= target
             level = target if passed else state.get("level", 1)
@@ -522,7 +556,8 @@ def answer_assessment(text: str) -> dict:
         state["history"].append(verdict)
         state["assessment"] = None
         prev = state.get("level", 0)
-        if level > prev or prev == 0:
+        first = not state.get("badges")
+        if level > prev or first:
             state["level"] = level
             _award_badge(state, level, rationale)
         if state["level"] >= 5:
@@ -541,7 +576,7 @@ def answer_assessment(text: str) -> dict:
 def _award_badge(state: dict, level: int, rationale: str) -> None:
     if any(b["level"] == level for b in state["badges"]):
         return
-    lv = LEVELS[level - 1]
+    lv = level_info(level)
     state["badges"].append({
         "level": level,
         "name": lv["name"],
@@ -554,7 +589,7 @@ def _award_badge(state: dict, level: int, rationale: str) -> None:
 def _build_checklist(state: dict) -> dict:
     target = state["level"] + 1
     key = LEVEL_UP_KEYS.get(target, "")
-    lv = LEVELS[target - 1]
+    lv = level_info(target)
     last = state["history"][-1] if state.get("history") else {}
     instructions = (
         _EXAMINER_PERSONA +
@@ -710,7 +745,9 @@ _ASYNC_ENSURE = True   # tests set False to run generation inline
 
 def _checklist_missing(state: dict) -> bool:
     cl = state.get("checklist")
-    return 1 <= state.get("level", 0) <= 4 and not (cl and cl.get("items"))
+    assessed = bool(state.get("history"))
+    return (assessed and 0 <= state.get("level", 0) <= 4
+            and not (cl and cl.get("items")))
 
 
 def kick_ensure_checklist() -> bool:
@@ -744,8 +781,8 @@ def ensure_checklist() -> dict:
     with _LOCK:
         state = load_state()
         level = state.get("level", 0)
-        if not 1 <= level <= 4:
-            return {"error": "no level between 1 and 4 — nothing to prescribe"}
+        if not state.get("history") or not 0 <= level <= 4:
+            return {"error": "no assessed level between 0 and 4 — nothing to prescribe"}
         cl = state.get("checklist")
         if cl and cl.get("items"):
             return {"ok": True, "already": True}
@@ -828,7 +865,8 @@ def public_state(state: Optional[dict] = None) -> dict:
                                             "tagline", "summary")},
                         summary=lv["summary"] + " Security at this level: " +
                                 lv["security"])
-                   for lv in LEVELS],
+                   for lv in [level_info(0), *LEVELS]],
+        "assessed": bool(state.get("history")),
         "badges": state.get("badges", []),
         "assessment": state.get("assessment"),
         "checklist": cl,

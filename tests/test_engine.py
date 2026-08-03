@@ -248,6 +248,8 @@ def test_ensure_checklist_self_heals(home, scripted):
     state["level"] = 2
     state["badges"] = [{"level": 2, "name": "The Listener", "emoji": "👂",
                         "earnedAt": time.time(), "rationale": "r"}]
+    state["history"] = [{"level": 2, "rationale": "r", "mode": "initial",
+                         "strengths": [], "gaps": [], "at": time.time()}]
     engine.save_state(state)   # leveled, no checklist (stranded state)
     queue[:] = [_ten_items()]
     r = engine.ensure_checklist()
@@ -268,6 +270,8 @@ def test_public_state_auto_prescribes(home, scripted):
     state["level"] = 2
     state["badges"] = [{"level": 2, "name": "The Listener", "emoji": "👂",
                         "earnedAt": time.time(), "rationale": "r"}]
+    state["history"] = [{"level": 2, "rationale": "r", "mode": "initial",
+                         "strengths": [], "gaps": [], "at": time.time()}]
     engine.save_state(state)   # badge, no prescription
     queue[:] = [_ten_items()]
     ps = engine.public_state()
@@ -318,40 +322,32 @@ def test_ladder_mechanics_deterministic(home, scripted):
     st = engine.load_state()["assessment"]
     assert st["ladders"]["ai"]["rung"] == 1 and st["ladders"]["ai"]["misses"] == 0
 
-    # answer 4: grades security (miss) + coding rung dictated
+    # answer 4: this call GRADES the security answer (false -> retry armed,
+    # no miss yet) and its own instruction was the scheduled coding turn
     queue[:] = [{"action": "question", "question": "code?",
                  "ladderAnswerGood": False}]
     engine.answer_assessment("my dog's name for everything")
     st = engine.load_state()["assessment"]
-    assert st["ladders"]["security"]["misses"] == 1
+    assert st["ladders"]["security"]["misses"] == 0
+    assert st["ladders"]["security"]["retried"] is True
     assert "MANDATORY CODING-LADDER TURN" in fake.calls[-1][0]
 
-    # answer 5: grade coding (miss); business turn
-    queue[:] = [{"action": "question", "question": "biz2?",
-                 "ladderAnswerGood": False}]
-    engine.answer_assessment("no idea")
-    assert engine.load_state()["assessment"]["ladders"]["coding"]["misses"] == 1
-
-    # answer 6: AI rung 2 fires (rung advanced earlier)
-    queue[:] = [{"action": "question", "question": "prompt?"}]
-    engine.answer_assessment("a6")
-    ins = fake.calls[-1][0]
-    assert "MANDATORY AI-LADDER TURN" in ins
-    assert engine.LADDERS["ai"][1][:25] in ins
-
-    # answer 7: grade AI rung2 (miss #1) + security rung 1 again (1 miss so far)
-    queue[:] = [{"action": "question", "question": "sec again?",
-                 "ladderAnswerGood": False}]
-    engine.answer_assessment("a7")
-    ins = fake.calls[-1][0]
-    assert "MANDATORY SECURITY-LADDER TURN" in ins
-
-    # answer 8: grade security (miss #2 -> capped) + coding turn fires
-    queue[:] = [{"action": "question", "question": "code2?",
-                 "ladderAnswerGood": False}]
-    engine.answer_assessment("a8")
+    # answer 5: the security RETRY directive now appears; the coding answer
+    # gets graded good here
+    queue[:] = [{"action": "question", "question": "sec, simpler?",
+                 "ladderAnswerGood": True}]
+    engine.answer_assessment("a friend writes it")
+    assert "SECURITY-LADDER RETRY" in fake.calls[-1][0]
     st = engine.load_state()["assessment"]
-    assert st["ladders"]["security"]["misses"] == 2
+    assert st["ladders"]["coding"]["rung"] == 1
+
+    # answer 6: the retry answer grades FALSE -> NOW the miss counts
+    queue[:] = [{"action": "question", "question": "next?",
+                 "ladderAnswerGood": False}]
+    engine.answer_assessment("still just my dog's name")
+    st = engine.load_state()["assessment"]
+    assert st["ladders"]["security"]["misses"] == 1
+    assert st["ladders"]["security"]["retried"] is False
 
     # verdict persists ladder results
     queue[:] = [{"action": "verdict", "level": 1, "rationale": "r",
@@ -359,5 +355,32 @@ def test_ladder_mechanics_deterministic(home, scripted):
                  "ladderAnswerGood": False}]
     r = engine.answer_assessment("done")
     v = r["verdict"]
-    assert v["ladders"]["security"]["misses"] >= 2
+    assert v["ladders"]["security"]["misses"] == 1
+    assert v["ladders"]["coding"]["rung"] == 1
     assert v["aiNotes"] == "a" and v["codingNotes"] == "c"
+
+
+def test_level0_curious_verdict_and_prescription(home, scripted):
+    queue, _ = scripted
+    queue[:] = [{"question": "What are you building?"}]
+    engine.start_assessment("initial")
+    for i in range(4):
+        queue[:] = [{"action": "question", "question": f"q{i}"}]
+        engine.answer_assessment(f"I don't know {i}")
+    queue[:] = [{"action": "verdict", "level": 0,
+                 "rationale": "No idea yet and no basic AI understanding — "
+                              "curious and ready to learn.",
+                 "securityNotes": "none", "aiNotes": "floor", "codingNotes": "none"}]
+    r = engine.answer_assessment("that's all")
+    assert r["verdict"]["level"] == 0
+    st = engine.load_state()
+    assert st["level"] == 0
+    assert st["badges"][0]["name"] == "Curious"
+    assert st["badges"][0]["emoji"] == "💡"
+    # assessed level 0 auto-prescribes the road to level 1
+    queue[:] = [_ten_items("Find your idea")]
+    ps = engine.public_state()
+    st = engine.load_state()
+    assert st["checklist"] and st["checklist"]["targetLevel"] == 1
+    assert ps["assessed"] is True
+    assert ps["levels"][0]["name"] == "Curious"

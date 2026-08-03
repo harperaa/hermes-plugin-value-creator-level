@@ -8,6 +8,33 @@ from __future__ import annotations
 
 FRAMEWORK_TITLE = "The Levels of AI Building"
 
+# Level 0 sits below the ladder: no concrete idea yet, or missing the most
+# basic sense of what AI does. An honest, encouraging placement — the
+# prescription walks them to level 1. (Kept separate from LEVELS so the
+# existing 1-based indexing stays untouched; use level_info().)
+LEVEL0: dict = {
+    "level": 0,
+    "name": "Curious",
+    "emoji": "💡",
+    "tagline": "Here to learn — the idea comes next",
+    "summary": (
+        "Drawn to AI but not yet holding a concrete app or service idea — "
+        "or still missing the very basics of what AI does. Nothing wrong "
+        "with that: everyone starts here. The prescription below turns "
+        "curiosity into a first idea you're passionate about plus real "
+        "hands-on time with AI."
+    ),
+    "signals": [
+        "No app or service idea they can name, even after digging",
+        "Cannot describe, even roughly, what an AI like ChatGPT does",
+        "Curious and motivated — that's the raw material",
+    ],
+    "security": (
+        "Day-one basics only: a password manager with unique passwords and "
+        "turning on two-step verification for email."
+    ),
+}
+
 LEVELS: list[dict] = [
     {
         "level": 1,
@@ -134,7 +161,9 @@ LEVELS: list[dict] = [
 
 # The video's explicit keys for moving up a level.
 LEVEL_UP_KEYS: dict[int, str] = {
-    1: "Start building with AI — get your hands dirty on the idea.",
+    1: "Find an idea — an app OR a service — you're genuinely passionate "
+       "about, and get real hands-on experience with AI: use it daily, "
+       "then start building with it.",
     2: "Deeply know your customer and LISTEN: real conversations, and let "
        "the idea change because of them.",
     3: "Think go-to-market and distribution — how you reach the market at "
@@ -147,10 +176,15 @@ LEVEL_UP_KEYS: dict[int, str] = {
 }
 
 
+def level_info(n: int) -> dict:
+    """Level dict for 0..5."""
+    return LEVEL0 if n <= 0 else LEVELS[min(n, 5) - 1]
+
+
 def rubric_text() -> str:
     """The rubric serialized for examiner prompts."""
     parts = [FRAMEWORK_TITLE, ""]
-    for lv in LEVELS:
+    for lv in [LEVEL0, *LEVELS]:
         parts.append(f"LEVEL {lv['level']} — {lv['name']} ({lv['tagline']})")
         parts.append(lv["summary"])
         parts.append("Signals: " + "; ".join(lv["signals"]))

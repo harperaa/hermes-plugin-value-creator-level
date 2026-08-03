@@ -106,6 +106,7 @@
   } catch (e) {}
 
   var LEVEL_COLORS = {
+    0: ["#fbbf24", "#fef9c3"],   // curious — warm lightbulb glow
     1: ["#ff6b35", "#ffd166"],   // spark — ember
     2: ["#4ecdc4", "#a8e6cf"],   // listener — teal
     3: ["#5b8cff", "#9d6bff"],   // amplifier — signal blue/violet
@@ -530,7 +531,7 @@
         return h(Badge, {
           key: lv.level,
           levelInfo: lv,
-          earned: props.level >= lv.level,
+          earned: !!props.assessed && props.level >= lv.level,
           size: 92,
           onCelebrate: props.onCelebrate,
         });
@@ -591,10 +592,11 @@
         .then(function (r) {
           if (r && r.action === "verdict") {
             setVerdict(r.verdict);
-            var earned = r.state &&
-              ((st && r.state.level > st.level) ||
-               (st && (r.state.badges || []).length > (st.badges || []).length));
-            if (earned) burstConfetti(confettiRef.current);
+            // A determined level is a celebration — every placement verdict
+            // and every PASSED level-up. Only a failed level-up stays quiet.
+            var celebrate = r.verdict.mode !== "levelup" ||
+              (r.state && st && r.state.level > st.level);
+            if (celebrate) burstConfetti(confettiRef.current);
           }
           return refresh();
         })
@@ -650,8 +652,9 @@
         h("div", { className: "vcl-loading" }, error ? "Error: " + error : "Loading…"));
     }
 
-    var current = st.level > 0 ? st.levels[st.level - 1] : null;
-    var next = st.level < 5 ? st.levels[st.level] : null;
+    var assessed = !!st.assessed;
+    var current = assessed ? st.levels[st.level] : null;
+    var next = st.level < 5 ? st.levels[st.level + 1] : null;
     var assessing = !!st.assessment;
     var doneCount = st.checklist
       ? st.checklist.items.filter(function (i) { return i.status === "done"; }).length
@@ -663,7 +666,7 @@
       h("div", { className: "vcl-content" },
 
         // ---- reset (only when there is something to lose) ----
-        st.level > 0 || st.assessment
+        assessed || st.assessment
           ? h("button", {
               className: "vcl-btn vcl-reset-btn",
               title: "Reset all Value Creator Level data",
@@ -715,21 +718,21 @@
                 ? "Level " + st.level + " — " + current.name + ". " + current.tagline + "."
                 : "Five levels of AI building. Where do you actually stand? " +
                   "The Examiner will find out — and bluffing doesn't work."),
-            !assessing && st.level === 0
+            !assessing && !assessed
               ? h("button", {
                   className: "vcl-btn vcl-btn-primary vcl-btn-big",
                   disabled: busy,
                   onClick: function () { startAssessment("initial"); },
                 }, busy ? "Summoning the Examiner…" : "⚡ Take the Assessment")
               : null,
-            !assessing && st.level > 0 && st.level < 5 && st.checklistComplete
+            !assessing && assessed && st.level < 5 && st.checklistComplete
               ? h("button", {
                   className: "vcl-btn vcl-btn-gold vcl-btn-big",
                   disabled: busy,
                   onClick: function () { startAssessment("levelup"); },
                 }, busy ? "…" : "⚔️ Face the Level-" + (st.level + 1) + " Exam")
               : null,
-            !assessing && st.level > 0 && !st.checklistComplete && st.level < 5
+            !assessing && assessed && !st.checklistComplete && st.level < 5
               ? h("div", { className: "vcl-hint" },
                   "Complete and defend all 10 prescription items below to unlock the level-" +
                   (st.level + 1) + " exam.")
@@ -743,7 +746,7 @@
         verdict ? h("div", { className: "vcl-card vcl-verdict-banner" },
           h("div", { className: "vcl-verdict-title" },
             "Verdict: Level " + verdict.level + " — " +
-            st.levels[verdict.level - 1].name + " " + st.levels[verdict.level - 1].emoji),
+            st.levels[verdict.level].name + " " + st.levels[verdict.level].emoji),
           h("div", { className: "vcl-verdict-body" }, verdict.rationale),
           verdict.strengths && verdict.strengths.length
             ? h("div", { className: "vcl-verdict-list" },
@@ -764,8 +767,8 @@
         // ---- ladder ----
         h("div", { className: "vcl-card" },
           h("div", { className: "vcl-section-title" }, "The Ladder"),
-          h(Ladder, { levels: st.levels, level: st.level, onCelebrate: celebrate }),
-          st.level > 0 && current
+          h(Ladder, { assessed: assessed, levels: st.levels, level: st.level, onCelebrate: celebrate }),
+          assessed && current
             ? h("div", { className: "vcl-next-up" },
                 h("b", null, "You are — Level " + st.level + " (" + current.name + "): "),
                 current.summary,
@@ -776,14 +779,14 @@
                     : "";
                 })())
             : null,
-          st.level > 0 && next
+          assessed && next
             ? h("div", { className: "vcl-next-up" },
                 h("b", null, "Next up — Level " + next.level + " (" + next.name + "): "),
                 next.summary)
             : null),
 
         // ---- prescription auto-generation (server kicks it on sight) ----
-        st.level > 0 && st.level < 5 && !st.checklist && !assessing
+        assessed && st.level < 5 && !st.checklist && !assessing
           ? h("div", { className: "vcl-card" },
               h("div", { className: "vcl-section-title" }, "Prescription"),
               h("div", { className: "vcl-hint", style: { display: "flex", alignItems: "center", gap: 8 } },
@@ -794,7 +797,7 @@
           : null,
 
         // ---- checklist ----
-        st.checklist && st.level > 0
+        st.checklist && assessed
           ? h("div", { className: "vcl-card" },
               h("div", { className: "vcl-section-title" },
                 "Prescription — road to Level " + st.checklist.targetLevel,
