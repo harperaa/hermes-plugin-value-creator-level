@@ -370,9 +370,11 @@
     var draftSt = useState("");
     var draft = draftSt[0], setDraft = draftSt[1];
     var endRef = useRef(null);
+    var inputRef = useRef(null);
 
     useEffect(function () {
       if (endRef.current) endRef.current.scrollIntoView({ behavior: "smooth" });
+      if (!busy && inputRef.current) inputRef.current.focus();
     }, [assessment && assessment.messages.length, busy]);
 
     function send() {
@@ -406,14 +408,15 @@
         h("div", { ref: endRef })),
       h("div", { className: "vcl-exam-input" },
         h("textarea", {
+          ref: inputRef,
           className: "vcl-textarea",
-          placeholder: "Answer honestly — the Examiner smells bluff…",
+          placeholder: "Answer honestly — the Examiner smells bluff… (Enter sends, Shift+Enter for a new line)",
           value: draft,
           rows: 3,
           disabled: busy,
           onChange: function (e) { setDraft(e.target.value); },
           onKeyDown: function (e) {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
+            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
           },
         }),
         h("button", { className: "vcl-btn vcl-btn-primary", onClick: send, disabled: busy || !draft.trim() },
@@ -754,6 +757,26 @@
                 h("b", null, "Next up — Level " + next.level + " (" + next.name + "): "),
                 next.summary)
             : null),
+
+        // ---- missing prescription self-heal ----
+        st.level > 0 && st.level < 5 && !st.checklist && !assessing
+          ? h("div", { className: "vcl-card" },
+              h("div", { className: "vcl-section-title" }, "Prescription"),
+              h("div", { className: "vcl-hint" },
+                "Your 10-step prescription for level " + (st.level + 1) +
+                " hasn't been generated yet."),
+              h("button", {
+                className: "vcl-btn vcl-btn-primary",
+                disabled: busy,
+                onClick: function () {
+                  setBusy(true);
+                  postJSON("/checklist/generate", {})
+                    .then(function () { return refresh(); })
+                    .catch(function (e) { setError(String((e && e.message) || e)); })
+                    .then(function () { setBusy(false); });
+                },
+              }, busy ? "The Examiner is writing it…" : "⚡ Generate my prescription"))
+          : null,
 
         // ---- checklist ----
         st.checklist && st.level > 0

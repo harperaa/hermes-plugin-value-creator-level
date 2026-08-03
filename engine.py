@@ -559,6 +559,28 @@ def defend_item(item_id: str, answer: str) -> dict:
                 "checklistComplete": all_done}
 
 
+def ensure_checklist() -> dict:
+    """Self-heal: generate the prescription when a leveled builder has none
+    (e.g. generation failed at verdict time). No-op when one exists."""
+    with _LOCK:
+        state = load_state()
+        level = state.get("level", 0)
+        if not 1 <= level <= 4:
+            return {"error": "no level between 1 and 4 — nothing to prescribe"}
+        cl = state.get("checklist")
+        if cl and cl.get("items"):
+            return {"ok": True, "already": True}
+        if not state.get("history"):
+            state["history"] = [{"level": level, "rationale": "", "mode": "initial",
+                                 "strengths": [], "gaps": [], "at": time.time()}]
+        try:
+            state["checklist"] = _build_checklist(state)
+        except Exception as exc:
+            return {"error": f"examiner unavailable: {exc}"}
+        save_state(state)
+        return {"ok": True}
+
+
 def redo_item(item_id: str) -> dict:
     """Remove a completed item's check mark so the builder can redo it.
     The next completion goes through the full attempt/challenge/defend

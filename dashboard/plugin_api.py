@@ -109,6 +109,11 @@ def checklist_redo(body: RedoBody) -> dict:
     return _raise_on_error(engine.redo_item(body.itemId))
 
 
+@router.post("/checklist/generate")
+def checklist_generate() -> dict:
+    return _raise_on_error(engine.ensure_checklist())
+
+
 @router.post("/reset-all")
 def reset_all() -> dict:
     return _raise_on_error(engine.reset_all())

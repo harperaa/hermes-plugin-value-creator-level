@@ -224,3 +224,23 @@ def test_profile_preserves_other_entries(home, scripted):
     raw = (mem / "USER.md").read_text()
     assert "Allen prefers concise answers." in raw
     assert raw.count("Value Creator Level (auto-updated") == 1
+
+
+def test_ensure_checklist_self_heals(home, scripted):
+    queue, _ = scripted
+    state = engine._default_state()
+    state["level"] = 2
+    state["badges"] = [{"level": 2, "name": "The Listener", "emoji": "👂",
+                        "earnedAt": time.time(), "rationale": "r"}]
+    engine.save_state(state)   # leveled, no checklist (stranded state)
+    queue[:] = [_ten_items()]
+    r = engine.ensure_checklist()
+    assert r["ok"]
+    st = engine.load_state()
+    assert st["checklist"]["targetLevel"] == 3
+    assert len(st["checklist"]["items"]) == 10
+    # idempotent
+    assert engine.ensure_checklist()["already"]
+    # nothing to prescribe at level 0 / 5
+    engine.save_state(engine._default_state())
+    assert engine.ensure_checklist()["error"]
