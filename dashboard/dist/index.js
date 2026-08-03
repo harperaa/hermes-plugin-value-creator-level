@@ -718,6 +718,10 @@
                 ? "Level " + st.level + " — " + current.name + ". " + current.tagline + "."
                 : "Five levels of AI building. Where do you actually stand? " +
                   "The Examiner will find out — and bluffing doesn't work."),
+            current && st.level === 0
+              ? h("div", { className: "vcl-sub", style: { fontWeight: 800, marginTop: 4 } },
+                  "You need to reach Level 1 to start the roadmap.")
+              : null,
             !assessing && !assessed
               ? h("button", {
                   className: "vcl-btn vcl-btn-primary vcl-btn-big",
