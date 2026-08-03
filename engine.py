@@ -440,7 +440,12 @@ def _build_checklist(state: dict) -> dict:
         f"{key} Each item must be a real-world action with observable "
         f"output (not 'reflect on X'), tailored to their situation from the "
         f"interview. 'proof' = one line stating what evidence would prove "
-        f"the item was truly done. Order them as a progression. "
+        f"the item was truly done. Order them as a progression. 2-3 of the "
+        f"10 must be SECURITY items fitting this level's security theme — "
+        f"{lv.get('security', '')} — woven in naturally as concrete actions, "
+        f"not lectures. Keep the total at exactly {CHECKLIST_SIZE}: "
+        f"consolidate related business actions into combined items where "
+        f"needed so no business content is dropped to make room. "
         f"For EVERY item also write: 'advice' — 3-5 sentences of concrete "
         f"how-to coaching in second person (the method, the pitfalls, what "
         f"good looks like) so the builder can actually execute it, not just "
@@ -683,8 +688,11 @@ def public_state(state: Optional[dict] = None) -> dict:
     cl = state.get("checklist")
     return {
         "level": state.get("level", 0),
-        "levels": [{k: lv[k] for k in ("level", "name", "emoji", "tagline",
-                                       "summary")} for lv in LEVELS],
+        "levels": [dict({k: lv[k] for k in ("level", "name", "emoji",
+                                            "tagline", "summary")},
+                        summary=lv["summary"] + " Security at this level: " +
+                                lv["security"])
+                   for lv in LEVELS],
         "badges": state.get("badges", []),
         "assessment": state.get("assessment"),
         "checklist": cl,

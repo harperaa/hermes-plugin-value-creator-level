@@ -26,6 +26,11 @@ LEVELS: list[dict] = [
             "No view of the wider problem space or a guiding thesis",
             "Surprised/destabilized when labs ship overlapping features",
         ],
+        "security": (
+            "Security basics, non-negotiable even now: a password manager "
+            "with unique passwords, MFA on email/GitHub/cloud, and never "
+            "pasting secrets into prompts, code, or public repos."
+        ),
     },
     {
         "level": 2,
@@ -44,6 +49,11 @@ LEVELS: list[dict] = [
             "Still no broader market thesis or long-term AI view",
             "Knows AI helps them build, and their customers want AI",
         ],
+        "security": (
+            "You now hold real customer data: collect only what you need, "
+            "keep it out of shared docs and prompts, use least-privilege "
+            "accounts — one breach kills early-customer trust for good."
+        ),
     },
     {
         "level": 3,
@@ -63,6 +73,11 @@ LEVELS: list[dict] = [
             "Can explain how customers actually find and buy the product",
             "AI leveraged across functions, not only in the product",
         ],
+        "security": (
+            "Automation multiplies exposure: scoped and rotated API keys "
+            "for every integration, SPF/DKIM/DMARC on outbound domains, and "
+            "phishing awareness — attackers target the tools you scale with."
+        ),
     },
     {
         "level": 4,
@@ -83,6 +98,11 @@ LEVELS: list[dict] = [
             "Product details visibly derive from the thesis",
             "Years (or equivalent depth) marinating in the problem space",
         ],
+        "security": (
+            "Security becomes product: threat-model what you ship, treat "
+            "AI vendors as supply chain risk, and hold the compliance "
+            "posture (SOC2-style hygiene) your ICP will ask about."
+        ),
     },
     {
         "level": 5,
@@ -104,6 +124,11 @@ LEVELS: list[dict] = [
             "Deep fluency in what businesses can/can't do with AI right now",
             "Domain knowledge deeper than any lab will ever have",
         ],
+        "security": (
+            "Forecast the threats too: prompt injection and agent abuse, "
+            "data/model poisoning, the AI attack surface emerging in your "
+            "domain — security foresight is part of the unfair advantage."
+        ),
     },
 ]
 
@@ -129,6 +154,7 @@ def rubric_text() -> str:
         parts.append(f"LEVEL {lv['level']} — {lv['name']} ({lv['tagline']})")
         parts.append(lv["summary"])
         parts.append("Signals: " + "; ".join(lv["signals"]))
+        parts.append("Security awareness at this level: " + lv["security"])
         parts.append("")
     parts.append("Level-up keys:")
     for n, key in LEVEL_UP_KEYS.items():
