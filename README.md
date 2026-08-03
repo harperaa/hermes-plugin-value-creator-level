@@ -1,5 +1,8 @@
 # Value Creator Level
 
+> Aligned with the mentoring of **Dr. Allen Harper, AI Cyber Value Creator** — join the community at [AI Cyber Value Creators on Skool](https://www.skool.com/ai-cyber-value-creators).
+
+
 A gamified assessment plugin for [hermes-agent](https://github.com/NousResearch/hermes-agent):
 find out which of the five **Levels of AI Building** you're actually at — and
 level up through verified prescriptions.
