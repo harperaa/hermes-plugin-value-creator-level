@@ -559,6 +559,40 @@ def defend_item(item_id: str, answer: str) -> dict:
                 "checklistComplete": all_done}
 
 
+_ENSURE_FLAG_LOCK = threading.Lock()
+_ensure_running = False
+_ASYNC_ENSURE = True   # tests set False to run generation inline
+
+
+def _checklist_missing(state: dict) -> bool:
+    cl = state.get("checklist")
+    return 1 <= state.get("level", 0) <= 4 and not (cl and cl.get("items"))
+
+
+def kick_ensure_checklist() -> bool:
+    """Fire-and-forget generation so a badge is NEVER shown without a
+    prescription. Single-flight: concurrent kicks are ignored."""
+    global _ensure_running
+    with _ENSURE_FLAG_LOCK:
+        if _ensure_running:
+            return False
+        _ensure_running = True
+
+    def _run():
+        global _ensure_running
+        try:
+            ensure_checklist()
+        finally:
+            with _ENSURE_FLAG_LOCK:
+                _ensure_running = False
+
+    if _ASYNC_ENSURE:
+        threading.Thread(target=_run, daemon=True).start()
+    else:
+        _run()
+    return True
+
+
 def ensure_checklist() -> dict:
     """Self-heal: generate the prescription when a leveled builder has none
     (e.g. generation failed at verdict time). No-op when one exists."""
@@ -623,6 +657,11 @@ def _find_item(state: dict, item_id: str) -> Optional[dict]:
 
 def public_state(state: Optional[dict] = None) -> dict:
     state = state or load_state()
+    generating = False
+    if _checklist_missing(state):
+        # Auto-heal: a defined badge must always carry a prescription.
+        kick_ensure_checklist()
+        generating = True
     cl = state.get("checklist")
     return {
         "level": state.get("level", 0),
@@ -634,5 +673,6 @@ def public_state(state: Optional[dict] = None) -> dict:
         "checklistComplete": bool(cl and cl.get("items") and
                                   all(i["status"] == "done"
                                       for i in cl["items"])),
+        "checklistGenerating": generating,
         "history": state.get("history", [])[-5:],
     }

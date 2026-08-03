@@ -244,3 +244,21 @@ def test_ensure_checklist_self_heals(home, scripted):
     # nothing to prescribe at level 0 / 5
     engine.save_state(engine._default_state())
     assert engine.ensure_checklist()["error"]
+
+
+def test_public_state_auto_prescribes(home, scripted, monkeypatch):
+    queue, _ = scripted
+    monkeypatch.setattr(engine, "_ASYNC_ENSURE", False)
+    state = engine._default_state()
+    state["level"] = 2
+    state["badges"] = [{"level": 2, "name": "The Listener", "emoji": "👂",
+                        "earnedAt": time.time(), "rationale": "r"}]
+    engine.save_state(state)   # badge, no prescription
+    queue[:] = [_ten_items()]
+    ps = engine.public_state()
+    assert ps["checklistGenerating"] is True   # this read kicked generation
+    st = engine.load_state()
+    assert st["checklist"] and len(st["checklist"]["items"]) == 10
+    ps = engine.public_state()                 # next read: healed
+    assert ps["checklistGenerating"] is False
+    assert ps["checklist"]["targetLevel"] == 3

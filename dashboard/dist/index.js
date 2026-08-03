@@ -563,6 +563,11 @@
         .catch(function (e) { setError(String((e && e.message) || e)); });
     }, []);
     useEffect(function () { refresh(); }, [refresh]);
+    useEffect(function () {
+      if (!st || !st.checklistGenerating) return;
+      var t = window.setTimeout(refresh, 5000);
+      return function () { window.clearTimeout(t); };
+    }, [st && st.checklistGenerating, st && st.checklist, refresh]);
 
     function startAssessment(mode) {
       setBusy(true); setVerdict(null);
@@ -752,30 +757,32 @@
         h("div", { className: "vcl-card" },
           h("div", { className: "vcl-section-title" }, "The Ladder"),
           h(Ladder, { levels: st.levels, level: st.level, onCelebrate: celebrate }),
+          st.level > 0 && current
+            ? h("div", { className: "vcl-next-up" },
+                h("b", null, "You are — Level " + st.level + " (" + current.name + "): "),
+                current.summary,
+                (function () {
+                  var last = (st.history || [])[st.history.length - 1];
+                  return last && last.rationale
+                    ? " The Examiner's verdict on you: " + last.rationale
+                    : "";
+                })())
+            : null,
           st.level > 0 && next
             ? h("div", { className: "vcl-next-up" },
                 h("b", null, "Next up — Level " + next.level + " (" + next.name + "): "),
                 next.summary)
             : null),
 
-        // ---- missing prescription self-heal ----
+        // ---- prescription auto-generation (server kicks it on sight) ----
         st.level > 0 && st.level < 5 && !st.checklist && !assessing
           ? h("div", { className: "vcl-card" },
               h("div", { className: "vcl-section-title" }, "Prescription"),
-              h("div", { className: "vcl-hint" },
-                "Your 10-step prescription for level " + (st.level + 1) +
-                " hasn't been generated yet."),
-              h("button", {
-                className: "vcl-btn vcl-btn-primary",
-                disabled: busy,
-                onClick: function () {
-                  setBusy(true);
-                  postJSON("/checklist/generate", {})
-                    .then(function () { return refresh(); })
-                    .catch(function (e) { setError(String((e && e.message) || e)); })
-                    .then(function () { setBusy(false); });
-                },
-              }, busy ? "The Examiner is writing it…" : "⚡ Generate my prescription"))
+              h("div", { className: "vcl-hint", style: { display: "flex", alignItems: "center", gap: 8 } },
+                h("span", { className: "vcl-thinking" },
+                  h("span", null, "●"), h("span", null, "●"), h("span", null, "●")),
+                "The Examiner is writing your 10-step prescription for level " +
+                (st.level + 1) + "…"))
           : null,
 
         // ---- checklist ----
