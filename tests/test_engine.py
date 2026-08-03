@@ -1,0 +1,199 @@
+"""Engine state-machine tests — scripted mock examiner, no LLM required.
+
+Covers the full assessment lifecycle: placement, badge award, checklist
+generation, the attempt/challenge/defend grill, redo, level-up gating,
+forced verdicts, and the USER.md ambient-profile mirror.
+"""
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_ROOT))
+
+import engine  # noqa: E402
+
+
+@pytest.fixture()
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture()
+def scripted():
+    """Queue of parsed examiner responses consumed in order."""
+    queue: list[dict] = []
+
+    def fake(instructions, payload, schema, temperature=0.3):
+        fake.calls.append((instructions, payload, schema))
+        return queue.pop(0)
+
+    fake.calls = []
+    with patch.object(engine, "_structured", fake):
+        yield queue, fake
+
+
+def _ten_items(prefix="Do thing"):
+    return {"items": [{"text": f"{prefix} {i}", "proof": f"Proof {i}",
+                       "advice": "Concrete how-to guidance for this step, "
+                                 "long enough to be substantive coaching.",
+                       "references": ["'Traction' by Gabriel Weinberg",
+                                      "Justin Welsh's LinkedIn OS"]}
+                      for i in range(10)]}
+
+
+def _drive_to_verdict(queue, level, n_questions=3):
+    for i in range(n_questions):
+        queue[:] = [{"action": "question", "question": f"Challenge {i + 2}?"}]
+        r = engine.answer_assessment(f"answer {i + 1}")
+        assert r["action"] == "question", r
+    queue[:] = [
+        {"action": "verdict", "level": level, "rationale": "Because.",
+         "strengths": ["s"], "gaps": ["g"]},
+        _ten_items(),
+    ]
+    return engine.answer_assessment("final answer")
+
+
+def test_placement_badge_checklist_profile(home, scripted):
+    queue, _ = scripted
+    queue[:] = [{"question": "What are you building?"}]
+    r = engine.start_assessment("initial")
+    assert r["ok"] and r["assessment"]["messages"][0]["role"] == "examiner"
+
+    r = _drive_to_verdict(queue, level=2)
+    assert r["action"] == "verdict" and r["verdict"]["level"] == 2
+
+    st = engine.load_state()
+    assert st["level"] == 2
+    assert [b["level"] for b in st["badges"]] == [2]
+    cl = st["checklist"]
+    assert cl["targetLevel"] == 3 and len(cl["items"]) == 10
+    assert all(i["advice"] and len(i["references"]) == 2 for i in cl["items"])
+
+    profile = (home / "memories" / "USER.md").read_text()
+    assert "Current level: 2 of 5" in profile
+    assert "Progress 0/10" in profile
+
+
+def test_min_question_gate_in_prompt(home, scripted):
+    queue, fake = scripted
+    queue[:] = [{"question": "Q"}]
+    engine.start_assessment("initial")
+    queue[:] = [{"action": "question", "question": "Next?"}]
+    engine.answer_assessment("a1")
+    assert "Too early for a verdict" in fake.calls[-1][0]
+
+
+def test_grill_fail_then_pass_and_redo(home, scripted):
+    queue, _ = scripted
+    queue[:] = [{"question": "Q"}]
+    engine.start_assessment("initial")
+    _drive_to_verdict(queue, level=2)
+
+    item_id = engine.load_state()["checklist"]["items"][0]["id"]
+    assert engine.attempt_item(item_id, "")["error"]
+
+    queue[:] = [{"challenge": "Name the exact customer."}]
+    r = engine.attempt_item(item_id, "I interviewed customers")
+    assert r["ok"] and r["item"]["status"] == "challenged"
+
+    queue[:] = [{"passed": False, "rationale": "Too vague."}]
+    r = engine.defend_item(item_id, "uh, some people")
+    assert not r["passed"] and r["item"]["status"] == "open"
+    assert r["item"]["attempts"] == 1
+
+    queue[:] = [{"challenge": "Which company?"}]
+    engine.attempt_item(item_id, "Interviewed Jane Doe at Acme")
+    queue[:] = [{"passed": True, "rationale": "Specific."}]
+    r = engine.defend_item(item_id, "Acme Corp, Jane Doe, CTO, Tuesday")
+    assert r["passed"] and r["item"]["status"] == "done"
+
+    profile = (home / "memories" / "USER.md").read_text()
+    assert "Progress 1/10" in profile
+
+    # redo: uncheck, evidence cleared, attempts kept, profile resynced
+    r = engine.redo_item(item_id)
+    assert r["ok"] and r["item"]["status"] == "open"
+    assert r["item"]["evidence"] == "" and r["item"]["attempts"] == 2
+    assert "Progress 0/10" in (home / "memories" / "USER.md").read_text()
+    assert engine.redo_item(item_id)["error"] == "item is not completed"
+
+
+def test_levelup_gating_and_verdicts(home, scripted):
+    queue, _ = scripted
+    queue[:] = [{"question": "Q"}]
+    engine.start_assessment("initial")
+    _drive_to_verdict(queue, level=2)
+
+    assert "not complete" in engine.start_assessment("levelup")["error"]
+
+    st = engine.load_state()
+    for it in st["checklist"]["items"]:
+        it["status"] = "done"
+    engine.save_state(st)
+
+    # failed exam keeps the level
+    queue[:] = [{"question": "Prove level 3."}]
+    r = engine.start_assessment("levelup")
+    assert r["ok"] and r["assessment"]["targetLevel"] == 3
+    for i in range(3):
+        queue[:] = [{"action": "question", "question": "More?"}]
+        engine.answer_assessment(f"a{i}")
+    queue[:] = [{"action": "verdict", "level": 2, "rationale": "Not yet."}]
+    r = engine.answer_assessment("a4")
+    assert r["verdict"]["level"] == 2 and engine.load_state()["level"] == 2
+
+    # passed exam levels up, awards badge, prescribes the next checklist
+    st = engine.load_state()
+    for it in st["checklist"]["items"]:
+        it["status"] = "done"
+    engine.save_state(st)
+    queue[:] = [{"question": "Prove level 3."}]
+    engine.start_assessment("levelup")
+    for i in range(3):
+        queue[:] = [{"action": "question", "question": "More?"}]
+        engine.answer_assessment(f"b{i}")
+    queue[:] = [
+        {"action": "verdict", "level": 3, "rationale": "Shown."},
+        _ten_items("L4 step"),
+    ]
+    engine.answer_assessment("b4")
+    st = engine.load_state()
+    assert st["level"] == 3
+    assert [b["level"] for b in st["badges"]] == [2, 3]
+    assert st["checklist"]["targetLevel"] == 4
+
+
+def test_max_questions_force_verdict(home, scripted):
+    queue, _ = scripted
+    queue[:] = [{"question": "Q"}]
+    engine.start_assessment("initial")
+    for i in range(engine.MAX_QUESTIONS - 1):
+        queue[:] = [{"action": "question", "question": "More?"}]
+        engine.answer_assessment(f"c{i}")
+    # examiner tries to keep asking — engine forces the verdict anyway
+    queue[:] = [{"action": "question", "question": "One more?"}, _ten_items()]
+    r = engine.answer_assessment("final")
+    assert r["action"] == "verdict"
+
+
+def test_profile_preserves_other_entries(home, scripted):
+    mem = home / "memories"
+    mem.mkdir(parents=True)
+    (mem / "USER.md").write_text("Allen prefers concise answers.\n")
+    state = engine._default_state()
+    state["level"] = 2
+    state["badges"] = [{"level": 2, "name": "The Listener", "emoji": "👂",
+                        "earnedAt": time.time(), "rationale": "r"}]
+    engine.save_state(state)
+    engine.save_state(state)  # twice: replace, never duplicate
+    raw = (mem / "USER.md").read_text()
+    assert "Allen prefers concise answers." in raw
+    assert raw.count("Value Creator Level (auto-updated") == 1
