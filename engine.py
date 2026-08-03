@@ -177,7 +177,15 @@ _EXAMINER_PERSONA = (
     "at a time, each building on their previous answers. Vary your angles: "
     "probe customers, distribution, thesis stability under lab-news pressure, "
     "and domain foresight. Never reveal the rubric or your scoring. Keep "
-    "questions under 60 words, punchy, direct, second person.\n\n"
+    "questions under 60 words, punchy, direct, second person.\n"
+    "SECURITY PROBE (mandatory, every interview): dedicate at least one "
+    "round to their security awareness. Start at the basics — password "
+    "manager, MFA, where their API keys and customer data live — and "
+    "escalate only as they handle it (key rotation, email auth, threat "
+    "modeling, AI attack surface). Ask concretely ('Where is your OpenAI "
+    "key right now?'), never as a lecture. Record what you find in the "
+    "verdict's securityNotes: what they actually do, what's missing, and "
+    "the first gap to close.\n\n"
     "RUBRIC:\n" + rubric_text()
 )
 
@@ -190,6 +198,7 @@ _QUESTION_SCHEMA = {
         "rationale": {"type": "string"},
         "strengths": {"type": "array", "items": {"type": "string"}},
         "gaps": {"type": "array", "items": {"type": "string"}},
+        "securityNotes": {"type": "string"},
     },
     "required": ["action"],
 }
@@ -388,6 +397,7 @@ def answer_assessment(text: str) -> dict:
             "rationale": rationale,
             "strengths": parsed.get("strengths") or [],
             "gaps": parsed.get("gaps") or [],
+            "securityNotes": (parsed.get("securityNotes") or "").strip(),
             "mode": mode,
             "at": time.time(),
             # Full interview transcript — the mentee's answers carry real
@@ -443,7 +453,12 @@ def _build_checklist(state: dict) -> dict:
         f"the item was truly done. Order them as a progression. 2-3 of the "
         f"10 must be SECURITY items fitting this level's security theme — "
         f"{lv.get('security', '')} — woven in naturally as concrete actions, "
-        f"not lectures. Keep the total at exactly {CHECKLIST_SIZE}: "
+        f"not lectures. CALIBRATE those security items to the builder's "
+        f"ASSESSED awareness (securityAssessment in the payload): close "
+        f"their actual gaps first — if the basics are missing, prescribe "
+        f"the basics regardless of business level — then stretch one step "
+        f"harder; never prescribe what they demonstrably already do. "
+        f"Keep the total at exactly {CHECKLIST_SIZE}: "
         f"consolidate related business actions into combined items where "
         f"needed so no business content is dropped to make room. "
         f"For EVERY item also write: 'advice' — 3-5 sentences of concrete "
@@ -459,6 +474,7 @@ def _build_checklist(state: dict) -> dict:
     payload = json.dumps({
         "verdict": {k: last.get(k) for k in ("level", "rationale",
                                              "strengths", "gaps")},
+        "securityAssessment": last.get("securityNotes", ""),
         "recentInterview": state.get("history", [])[-1:],
     })
     parsed = _structured(instructions, payload, _CHECKLIST_SCHEMA,
