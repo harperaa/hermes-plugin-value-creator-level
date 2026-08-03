@@ -395,7 +395,7 @@
           assessment && assessment.mode === "levelup"
             ? h(React.Fragment, null, h("span", { className: "vcl-exam-icon" }, "⚔️"),
                 " Level-Up Exam — Level " + assessment.targetLevel)
-            : h(React.Fragment, null, h("span", { className: "vcl-exam-icon" }, "🎓"),
+            : h(React.Fragment, null, h("span", { className: "vcl-exam-icon" }, "🔍"),
                 " The Examiner")),
         h("span", { className: "vcl-exam-progress" },
           nAnswers > 0 ? "Round " + nAnswers : "")),
@@ -485,7 +485,7 @@
         challenged
           ? h("div", null,
               h("div", { className: "vcl-challenge" },
-                h("span", { className: "vcl-exam-icon vcl-exam-icon-sm" }, "🎓"),
+                h("span", { className: "vcl-exam-icon vcl-exam-icon-sm" }, "🔍"),
                 " " + item.challenge),
               h("textarea", {
                 className: "vcl-textarea",
