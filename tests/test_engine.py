@@ -184,6 +184,33 @@ def test_max_questions_force_verdict(home, scripted):
     assert r["action"] == "verdict"
 
 
+def test_reset_all_wipes_state_and_profile(home, scripted):
+    queue, _ = scripted
+    queue[:] = [{"question": "Q"}]
+    engine.start_assessment("initial")
+    _drive_to_verdict(queue, level=2)
+
+    st = engine.load_state()
+    assert st["level"] == 2 and st["badges"] and st["checklist"]
+    profile = (home / "memories" / "USER.md").read_text()
+    assert "Current level: 2 of 5" in profile
+
+    r = engine.reset_all()
+    assert r == {"ok": True}
+
+    st = engine.load_state()
+    assert st == engine._default_state()
+    assert st["level"] == 0
+    assert st["badges"] == []
+    assert st["checklist"] is None
+    assert st["assessment"] is None
+    assert st["history"] == []
+
+    profile = (home / "memories" / "USER.md").read_text()
+    assert "Not yet assessed" in profile
+    assert "Current level" not in profile
+
+
 def test_profile_preserves_other_entries(home, scripted):
     mem = home / "memories"
     mem.mkdir(parents=True)

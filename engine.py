@@ -577,6 +577,16 @@ def redo_item(item_id: str) -> dict:
         return {"ok": True, "item": item}
 
 
+def reset_all() -> dict:
+    """Wipe everything — level, badges, checklist, history, any active
+    assessment — back to the factory default. save_state re-syncs the
+    ambient USER.md profile to the 'Not yet assessed' entry."""
+    with _LOCK:
+        state = _default_state()
+        save_state(state)
+        return {"ok": True}
+
+
 def _find_item(state: dict, item_id: str) -> Optional[dict]:
     cl = state.get("checklist") or {}
     for it in cl.get("items") or []:

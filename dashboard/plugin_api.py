@@ -107,3 +107,8 @@ class RedoBody(BaseModel):
 @router.post("/checklist/redo")
 def checklist_redo(body: RedoBody) -> dict:
     return _raise_on_error(engine.redo_item(body.itemId))
+
+
+@router.post("/reset-all")
+def reset_all() -> dict:
+    return _raise_on_error(engine.reset_all())

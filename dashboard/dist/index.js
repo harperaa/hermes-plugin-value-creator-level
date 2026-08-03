@@ -332,6 +332,10 @@
       var el = ref.current;
       if (el) el.style.transform = "";
     }
+    function onClick() {
+      // Earned badges celebrate on click; locked ones stay silent.
+      if (earned && props.onCelebrate) props.onCelebrate();
+    }
 
     return h("div", {
       className: "vcl-badge-wrap" + (props.hero ? " vcl-badge-hero" : ""),
@@ -346,6 +350,7 @@
         },
         onMouseMove: onMove,
         onMouseLeave: onLeave,
+        onClick: onClick,
       },
         h("div", { className: "vcl-badge-ring" }),
         h("div", { className: "vcl-badge-face" },
@@ -520,6 +525,7 @@
           levelInfo: lv,
           earned: props.level >= lv.level,
           size: 92,
+          onCelebrate: props.onCelebrate,
         });
       }));
   }
@@ -540,7 +546,13 @@
     var verdict = verdictSt[0], setVerdict = verdictSt[1];
     var itemVerdictSt = useState(null);      // last checklist item verdict
     var itemVerdict = itemVerdictSt[0], setItemVerdict = itemVerdictSt[1];
+    var resetOpenSt = useState(false);       // reset-everything confirm modal
+    var resetOpen = resetOpenSt[0], setResetOpen = resetOpenSt[1];
     var confettiRef = useRef(null);
+
+    var celebrate = useCallback(function () {
+      burstConfetti(confettiRef.current);
+    }, []);
 
     var refresh = useCallback(function () {
       return api("/state")
@@ -590,6 +602,19 @@
         .then(function () { setItemBusy(null); });
     }
 
+    function resetAll() {
+      setBusy(true);
+      postJSON("/reset-all", {})
+        .then(function () {
+          setResetOpen(false);
+          setVerdict(null);
+          setItemVerdict(null);
+          return refresh();
+        })
+        .catch(function (e) { setError(String((e && e.message) || e)); })
+        .then(function () { setBusy(false); });
+    }
+
     function defend(itemId, answerText) {
       setItemBusy(itemId);
       postJSON("/checklist/defend", { itemId: itemId, answer: answerText })
@@ -621,10 +646,49 @@
       h("div", { ref: confettiRef, className: "vcl-confetti-layer" }),
       h("div", { className: "vcl-content" },
 
+        // ---- reset (only when there is something to lose) ----
+        st.level > 0 || st.assessment
+          ? h("button", {
+              className: "vcl-btn vcl-reset-btn",
+              title: "Reset all Value Creator Level data",
+              disabled: busy,
+              onClick: function () { setResetOpen(true); },
+            }, "Reset ↺")
+          : null,
+
+        // ---- reset confirm modal ----
+        resetOpen
+          ? h("div", {
+              className: "vcl-modal-overlay",
+              onClick: function (e) {
+                if (e.target === e.currentTarget && !busy) setResetOpen(false);
+              },
+            },
+              h("div", { className: "vcl-modal" },
+                h("div", { className: "vcl-modal-title" }, "Reset everything?"),
+                h("div", { className: "vcl-modal-body" },
+                  "This permanently erases ALL of your progress — your level, " +
+                  "every badge you've earned, all checklist progress, and every " +
+                  "Examiner conversation. The placement interview starts over " +
+                  "from scratch. This cannot be undone."),
+                h("div", { className: "vcl-modal-actions" },
+                  h("button", {
+                    className: "vcl-btn",
+                    disabled: busy,
+                    onClick: function () { setResetOpen(false); },
+                  }, "Cancel"),
+                  h("button", {
+                    className: "vcl-btn vcl-btn-danger",
+                    disabled: busy,
+                    onClick: resetAll,
+                  }, busy ? "Resetting…" : "Yes, reset everything"))))
+          : null,
+
         // ---- hero ----
         h("div", { className: "vcl-hero" },
           current
-            ? h(Badge, { levelInfo: current, earned: true, size: 150, hero: true })
+            ? h(Badge, { levelInfo: current, earned: true, size: 150, hero: true,
+                         onCelebrate: celebrate })
             : h("div", { className: "vcl-hero-unranked" },
                 h("div", { className: "vcl-hero-q" }, "?"),
                 h("div", { className: "vcl-badge-name" }, "Unranked")),
@@ -684,7 +748,7 @@
         // ---- ladder ----
         h("div", { className: "vcl-card" },
           h("div", { className: "vcl-section-title" }, "The Ladder"),
-          h(Ladder, { levels: st.levels, level: st.level }),
+          h(Ladder, { levels: st.levels, level: st.level, onCelebrate: celebrate }),
           st.level > 0 && next
             ? h("div", { className: "vcl-next-up" },
                 h("b", null, "Next up — Level " + next.level + " (" + next.name + "): "),
