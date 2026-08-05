@@ -712,7 +712,7 @@
                 h("div", { className: "vcl-hero-q" }, "?"),
                 h("div", { className: "vcl-badge-name" }, "Unranked")),
           h("div", { className: "vcl-hero-copy" },
-            h("h1", { className: "vcl-title" }, "AI Cyber Value Creator Level"),
+            h("h1", { className: "vcl-title" }, "AI Cyber Value Creator™ Level"),
             h("div", { className: "vcl-sub" },
               current
                 ? "Level " + st.level + " — " + current.name + ". " + current.tagline + "."
