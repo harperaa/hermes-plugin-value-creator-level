@@ -117,3 +117,30 @@ def checklist_generate() -> dict:
 @router.post("/reset-all")
 def reset_all() -> dict:
     return _raise_on_error(engine.reset_all())
+
+
+# ---------------------------------------------------------------------------
+# Accomplishments — read by the acvc /accomplishments aggregator and shown
+# on the hermes Achievements page. Credit requires a DETERMINED level:
+# the interview must have produced level >= 1.
+# ---------------------------------------------------------------------------
+
+ACHIEVEMENT = {
+    "id": "level-determined",
+    "name": "Know Your Level",
+    "icon": "🎖️",
+    "description": "Sit the Value Creator interview until the engine can "
+                   "place you on the five-level ladder.",
+}
+
+
+def achievements_progress() -> dict:
+    try:
+        level = int((engine.load_state() or {}).get("level") or 0)
+    except Exception:  # noqa: BLE001
+        level = 0
+    items = [
+        {"id": "level", "label": "Complete the interview — level determined",
+         "done": level >= 1},
+    ]
+    return {"items": items, "complete": level >= 1}
