@@ -38,7 +38,10 @@ The framework (from "You're Competing Wrong in AI"):
 hermes plugins install harperaa/hermes-plugin-value-creator-level
 ```
 
-The page appears in the dashboard sidebar as **Your Level** (`/level`).
+The page appears as **Your Level** (`/level`) in Hermes Desktop and the gateway
+Webapp (`hermes webapp`) — enable it under Capabilities → Plugins — and, for the
+legacy web dashboard (`hermes dashboard`), in the dashboard sidebar. Both front-ends
+share the same backend (`dashboard/plugin_api.py`).
 State lives in `$HERMES_HOME/value-creator-level/state.json`.
 
 ## License
