@@ -13,7 +13,7 @@
  * Plain ESM, no build step: jsx()/jsxs() from react/jsx-runtime, only
  * @hermes/plugin-sdk and react* imports (the loader's allowlist).
  */
-import { PALETTE_AREA, ROUTES_AREA, SIDEBAR_NAV_AREA, ConfirmDialog, host } from '@hermes/plugin-sdk'
+import { PALETTE_AREA, ROUTES_AREA, SIDEBAR_NAV_AREA, ConfirmDialog, host, SIDEBAR_NAV_PREFS_AREA } from '@hermes/plugin-sdk'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
@@ -964,10 +964,23 @@ export default {
 
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(LevelPage, { ctx }) },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'Your Level', codicon: 'star-full' } }
+      { id: 'nav', area: SIDEBAR_NAV_AREA, order: 30, data: { path: PATH, label: 'Your Level', codicon: 'star-full' } }
     ])
 
     // ⌘K row, same as the sidebar entry.
+    // The suite's pages lead the sidebar in the order the dashboard had them.
+    // Every suite plugin contributes the same list, so any one of them is enough.
+    ctx.register({
+      id: 'suite-order',
+      area: SIDEBAR_NAV_PREFS_AREA,
+      order: -50,
+      data: {
+        order: [
+          'value-dashboard:nav', 'daily-brief:nav', 'value-creator-level:nav', 'ai-cyber-value-creator:nav',
+          'shorts-lab:nav', 'long-form:nav', 'offer-doc:nav', 'delivery-kit:nav'
+        ]
+      }
+    })
     ctx.register({
       id: 'open',
       area: PALETTE_AREA,
