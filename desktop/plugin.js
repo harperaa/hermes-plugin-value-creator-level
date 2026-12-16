@@ -665,7 +665,8 @@ function LevelPage({ ctx }) {
   stRef.current = st
 
   const api = useCallback((path) => ctx.rest(path), [ctx])
-  const post = useCallback((path, body) => ctx.rest(path, { method: 'POST', body: body || {} }), [ctx])
+  // The Examiner's turns are LLM calls; the host's 30 s REST default would cut them off.
+  const post = useCallback((path, body) => ctx.rest(path, { method: 'POST', body: body || {}, timeoutMs: 300000 }), [ctx])
   const openExternal = useCallback((url) => {
     const p = ctx.os && typeof ctx.os.openExternal === 'function' ? ctx.os.openExternal(url) : Promise.resolve(false)
     Promise.resolve(p).then((ok) => { if (!ok) window.open(url, '_blank', 'noopener,noreferrer') }).catch(() => window.open(url, '_blank', 'noopener,noreferrer'))
